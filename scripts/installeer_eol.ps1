@@ -13,7 +13,8 @@
 param([string]$Doel)
 $ErrorActionPreference = 'Stop'
 $bron = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-if (-not $Doel) { $Doel = Join-Path 'C:\Tools' (Split-Path $bron -Leaf) }
+# Pakket van GitHub (ITP-EOL-Koppeling-1.2.3): vaste map zonder versienummer, zodat een latere installatie dezelfde map gebruikt
+if (-not $Doel) { $Doel = Join-Path 'C:\Tools' ((Split-Path $bron -Leaf) -replace '-\d+\.\d+\.\d+$', '') }
 Write-Host "Exact Online-koppeling installeren" -ForegroundColor Cyan
 Write-Host "  van  $bron"
 Write-Host "  naar $Doel"
@@ -28,7 +29,8 @@ if ($bron.TrimEnd('\') -ne $Doel.TrimEnd('\')) {
 }
 Get-ChildItem $Doel -Recurse -File | Unblock-File
 
-$cfg = Import-PowerShellDataFile (Join-Path $Doel 'klant.psd1')
+$kp = Join-Path $Doel 'klant.psd1'   # optioneel: zonder klant.psd1 stelt de klant alles in via het programma (Instellingen)
+$cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{} }
 $naam = 'Exact Online-koppeling' + $(if ($cfg.Klant) { " $($cfg.Klant)" })
 $gui = Join-Path $Doel 'scripts\eol_gui.ps1'
 $sh = New-Object -ComObject WScript.Shell

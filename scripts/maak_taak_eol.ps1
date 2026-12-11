@@ -22,7 +22,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$cfg = Import-PowerShellDataFile (Join-Path $root 'klant.psd1')
+$kp = Join-Path $root 'klant.psd1'   # optioneel; instellingen uit het programma (eol_instellingen.psd1) gaan voor
+$cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
+$ip = Join-Path $root 'eol_instellingen.psd1'; if (Test-Path $ip) { $o = Import-PowerShellDataFile $ip; foreach ($s in @($o.Keys)) { $cfg[$s] = $o[$s] } }
 . (Join-Path $PSScriptRoot 'DmsAuth.ps1')
 $naam = "$($cfg.Klant) AI - Exact Online"
 $fouten = 0

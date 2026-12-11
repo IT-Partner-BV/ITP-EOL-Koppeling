@@ -58,7 +58,8 @@ if ([Console]::IsOutputRedirected) { try { [Console]::OutputEncoding = New-Objec
 if ($Bestanden) { $Bestanden = @($Bestanden | ForEach-Object { "$_" -split '[;,]' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }   # -File geeft "a;b" als één tekst
 function Out-GuiJson($o) { [Console]::Out.WriteLine('##JSON##' + ($o | ConvertTo-Json -Depth 6 -Compress)) }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$cfg = Import-PowerShellDataFile (Join-Path $root 'klant.psd1')
+$kp = Join-Path $root 'klant.psd1'   # optioneel: zonder klant.psd1 komt alles uit eol_instellingen.psd1 (programma)
+$cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
 # Instellingen uit het programma (eol_gui.ps1) gaan in een apart bestand en overschrijven klant.psd1 (klant.psd1 blijft onaangeroerd).
 $instPad = Join-Path $root 'eol_instellingen.psd1'   # (niet $gui: botst met de switch -Gui)
 if (Test-Path $instPad) { $o = Import-PowerShellDataFile $instPad; foreach ($s in @($o.Keys)) { $cfg[$s] = $o[$s] } }
@@ -101,7 +102,8 @@ function Get-FoutUitleg([string]$m) {
     @('Postcode|postcode', 'De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
     @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
     @('token|aanmelding|invalid_grant|HTTP 401', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Exact Online > opnieuw aanmelden.'),
-    @('share|GDS-map niet bereikbaar|1326|1219|netwerk', 'De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
+    @('nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
+    @('^(?![\s\S]*nog niet ingesteld)[\s\S]*(share|GDS-map niet bereikbaar|1326|1219|netwerk)','De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
     @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),
     @('HTTP 5\d\d', 'Exact gaf een fout terug. Lees de melding van Exact; is ze onduidelijk, probeer later opnieuw.')
   )
@@ -779,12 +781,13 @@ function Send-EolFoutmail([string]$titel, [string]$samenvatting, [string[]]$acti
 # ============================================================== Hoofdprogramma
 if (-not $Lijst) { try { Start-Transcript -Path $log | Out-Null } catch {} }
 $verbonden = $false
-$bron = if ($Map) { $Map } elseif ($cfg.EolMap) { $cfg.EolMap } else { Join-Path $cfg.PbidatMap 'EOL' }
+$bron = if ($Map) { $Map } elseif ($cfg.EolMap) { $cfg.EolMap } elseif ($cfg.PbidatMap) { Join-Path $cfg.PbidatMap 'EOL' } else { '' }
 $code = 0
 try {
+  if (-not $bron) { throw 'De GDS-share is nog niet ingesteld (share, map, gebruiker en wachtwoord): programma > Instellingen > 1. GDS-share.' }
   if (-not $Offline -and -not $Lijst) {
-    if (-not $cfg.EolClientId) { throw 'EolClientId ontbreekt in klant.psd1' }
-    foreach ($p in $Paren) { if (-not $p.Divisie) { throw "Exact-administratie ontbreekt voor dealer $($p.Dealer) in klant.psd1 (EolDivisie of EolDealers; zie .\eol_koppeling.ps1 -Administraties)" } }
+    if (-not $cfg.EolClientId) { throw 'De Exact-app (client id) is nog niet ingesteld: programma > Instellingen > 2. Exact Online-app (of EolClientId in klant.psd1).' }
+    foreach ($p in $Paren) { if (-not $p.Divisie) { throw "Exact-administratie ontbreekt voor dealer $($p.Dealer): programma > Instellingen > 4. Dealers en Exact-administraties (of EolDivisie/EolDealers in klant.psd1)." } }
   }
   if (-not $Map -and $cfg.PbidatGebruiker) {
     $script:Stap = 'Verbinden met de GDS-share'

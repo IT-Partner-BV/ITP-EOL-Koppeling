@@ -5,9 +5,11 @@
   Uitvoeren als de Windows-gebruiker van de geplande taak (Administrator), op de server.
 #>
 $ErrorActionPreference = 'Stop'
-$cfg = Import-PowerShellDataFile (Join-Path $PSScriptRoot '..\klant.psd1')
+$kp = Join-Path $PSScriptRoot '..\klant.psd1'   # optioneel; instellingen uit het programma (eol_instellingen.psd1) gaan voor
+$cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
+$ip = Join-Path $PSScriptRoot '..\eol_instellingen.psd1'; if (Test-Path $ip) { $o = Import-PowerShellDataFile $ip; foreach ($s in @($o.Keys)) { $cfg[$s] = $o[$s] } }
 . (Join-Path $PSScriptRoot 'DmsAuth.ps1')
-if (-not $cfg.PbidatGebruiker) { throw 'PbidatGebruiker ontbreekt in klant.psd1' }
+if (-not $cfg.PbidatGebruiker) { throw 'Geen share-gebruiker ingesteld (programma > Instellingen > 1. GDS-share, of PbidatGebruiker in klant.psd1)' }
 Set-DmsShareWachtwoord
 $f = Connect-DmsShare
 if ($f) { Write-Host "TEST MISLUKT: $f" -ForegroundColor Red; exit 1 }

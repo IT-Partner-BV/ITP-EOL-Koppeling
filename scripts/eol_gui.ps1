@@ -55,7 +55,9 @@ public class EolFout { public string Kop { get; set; } public string Bestand { g
 
 # ================================================================= instellingen
 function Get-Cfg {
-  $c = Import-PowerShellDataFile (Join-Path $Root 'klant.psd1')
+  # klant.psd1 is optioneel: een nieuwe klant (pakket van GitHub) vult alles in via Instellingen -> eol_instellingen.psd1
+  $kp = Join-Path $Root 'klant.psd1'
+  $c = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
   if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in @($o.Keys)) { $c[$k] = $o[$k] } }
   $c
 }
@@ -613,10 +615,21 @@ function Add-Log([string]$t) { $C.txtLog.AppendText($t); $C.txtLog.ScrollToEnd()
 function Format-Datum($d) { if ($d) { try { ([datetime]$d).ToString('dd-MM-yyyy HH:mm') } catch { "$d" } } else { '' } }
 
 function Get-ExactKluis { if (Test-Path $Kluis) { try { Import-Clixml $Kluis } catch { $null } } else { $null } }
+# Wat nog ontbreekt voor de GDS-share (veld op het scherm + naam). Share zonder gebruiker = lezen met de Windows-rechten (mag).
+function Get-ShareOntbreekt {
+  $cfg = $script:Cfg; $nieuw = -not $cfg.PbidatMap
+  if ($nieuw) { [pscustomobject]@{ Veld = 'txtShare'; Naam = 'de share' } }
+  if (-not ($cfg.EolMap -or $cfg.PbidatMap)) { [pscustomobject]@{ Veld = 'txtEolMap'; Naam = 'de map met de ACC/MUT-bestanden' } }
+  if ($nieuw -and -not $cfg.PbidatGebruiker) { [pscustomobject]@{ Veld = 'txtShareGebr'; Naam = 'de gebruiker' } }
+  if (($nieuw -or $cfg.PbidatGebruiker) -and -not (Test-Path $ShareKluis)) { [pscustomobject]@{ Veld = 'pwdShare'; Naam = 'het wachtwoord' } }
+}
 function Update-Status {
   $cfg = $script:Cfg
   # share
-  if (-not $cfg.PbidatGebruiker) {
+  if (-not $cfg.PbidatMap) {
+    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: niet ingesteld'; $C.lblShareKluis.Text = ''
+  }
+  elseif (-not $cfg.PbidatGebruiker) {
     $C.dotShare.Fill = Get-Kwast $(if ($script:ShareOk -eq $false) { $Rood } elseif ($script:ShareOk) { $Groen } else { $Grijs })
     $C.lblShare.Text = 'GDS-map (zonder aparte gebruiker)'; $C.lblShareKluis.Text = 'Geen gebruiker ingevuld: de map wordt gelezen met de rechten van de Windows-gebruiker.'
   }
@@ -630,11 +643,17 @@ function Update-Status {
     $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: geen wachtwoord'
     $C.lblShareKluis.Text = "Nog geen wachtwoord bewaard voor Windows-gebruiker $env:USERNAME."
   }
-  $geenWw = $cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)
-  $C.bnrShareHint.Visibility = if ($geenWw) { 'Visible' } else { 'Collapsed' }
-  $C.txtShareHint.Text = "Share, map en gebruiker zijn al ingevuld. Enkel nog: het wachtwoord van $($cfg.PbidatGebruiker) invullen en op 'Opslaan en verbinding testen' klikken. Niets instellen in Windows Verkenner."
-  $C.pwdShare.BorderBrush = Get-Kwast $(if ($geenWw) { '#DCB53F' } else { '#C9CFE6' })
-  $C.pwdShare.BorderThickness = if ($geenWw) { '2' } else { '1' }
+  # hint + gele rand rond wat nog ingevuld moet worden
+  $open = @(Get-ShareOntbreekt)
+  $C.bnrShareHint.Visibility = if ($open.Count) { 'Visible' } else { 'Collapsed' }
+  $C.txtShareHint.Text = if (-not $open.Count) { '' }
+    elseif ($open.Count -eq 1 -and $open[0].Veld -eq 'pwdShare') { "Share, map en gebruiker zijn al ingevuld. Enkel nog: het wachtwoord van $($cfg.PbidatGebruiker) invullen en op 'Opslaan en verbinding testen' klikken. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." }
+    else { "Nog in te vullen: $(($open | ForEach-Object Naam) -join ', '). Deze gegevens krijg je van IT Partner. Klik daarna op 'Opslaan en verbinding testen'. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." }
+  foreach ($v in 'txtShare', 'txtEolMap', 'txtShareGebr', 'pwdShare') {
+    $leeg = [bool]($open | Where-Object Veld -eq $v)
+    $C[$v].BorderBrush = Get-Kwast $(if ($leeg) { '#DCB53F' } else { '#C9CFE6' })
+    $C[$v].BorderThickness = if ($leeg) { '2' } else { '1' }
+  }
   # exact
   $k = Get-ExactKluis
   $C.lblSecret.Text = if ($k -and $k.ClientSecret) { 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { 'Nog geen secret bewaard.' }
@@ -653,17 +672,18 @@ function Update-Status {
     $C.lblExactStatus.Text = 'Nog niet gekoppeld. Vul eerst de Exact-app in (2), dan a, b en c.'
   }
   $n = @(Get-DealerParen).Count
-  $C.lblSub.Text = "$Klant  ·  $n dealer$(if ($n -ne 1) { 's' })  ·  $env:COMPUTERNAME"
+  $C.lblSub.Text = (@($(if ($cfg.Klant) { $cfg.Klant }), "$n dealer$(if ($n -ne 1) { 's' })", $env:COMPUTERNAME) | Where-Object { $_ }) -join '  ·  '
   # welkom
   $ontbreekt = @()
-  if (-not $cfg.EolClientId) { $ontbreekt += 'de Exact-app' }
-  if (-not ($k -and $k.RefreshToken)) { $ontbreekt += 'de aanmelding bij Exact' }
-  if ($cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { $ontbreekt += 'het share-wachtwoord' }
-  if (-not $n) { $ontbreekt += 'de dealers en administraties' }
+  $shareOpen = @(Get-ShareOntbreekt)
+  if (-not $cfg.PbidatMap) { $ontbreekt += '1. de GDS-share' } elseif ($shareOpen.Count) { $ontbreekt += '1. het share-wachtwoord' }
+  if (-not $cfg.EolClientId) { $ontbreekt += '2. de Exact-app' }
+  if (-not ($k -and $k.RefreshToken)) { $ontbreekt += '3. de aanmelding bij Exact' }
+  if (-not $n) { $ontbreekt += '4. de dealers en administraties' }
   if ($ontbreekt.Count) {
     $C.bnrWelkom.Visibility = 'Visible'
     $C.txtWelkom.Text = "Nog in te stellen (tabblad Instellingen): $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." +
-      $(if ($ontbreekt -contains 'het share-wachtwoord') { "`nVoor de GDS-share hoeft in Windows niets aangemaakt of gekoppeld te worden: het programma meldt zelf aan." })
+      $(if ($shareOpen.Count) { "`nVoor de GDS-share hoeft in Windows niets aangemaakt of gekoppeld te worden: het programma meldt zelf aan." })
   }
   else { $C.bnrWelkom.Visibility = 'Collapsed' }
 }
@@ -1268,9 +1288,13 @@ $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
 $C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
 function Show-ShareInstelling {
   $C.tabs.SelectedIndex = 1
-  if ($script:Cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { [void]$W.Dispatcher.BeginInvoke([action] { [void]$C.pwdShare.Focus(); $C.pwdShare.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+  # cursor in het eerste veld dat nog ingevuld moet worden
+  $script:FocusVeld = @(Get-ShareOntbreekt | Where-Object { -not ($_.Veld -ne 'pwdShare' -and $C[$_.Veld].Text) })[0].Veld
+  if ($script:FocusVeld) { [void]$W.Dispatcher.BeginInvoke([action] { $f = $C[$script:FocusVeld]; [void]$f.Focus(); $f.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
 }
 $C.btnNaarInst.Add_Click({ Show-ShareInstelling })
+# share ingevuld en map nog leeg: GDS zet de bestanden voor Exact in de submap EOL
+$C.txtShare.Add_LostFocus({ $s = $C.txtShare.Text.Trim().TrimEnd('\'); if ($s -and -not $C.txtEolMap.Text.Trim()) { $C.txtEolMap.Text = "$s\EOL" } })
 
 $C.btnBewaar.Add_Click({ Invoke-Veilig { Save-Instellingen } })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
@@ -1369,6 +1393,6 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   $fs = [IO.File]::Create($Schermafdruk); $enc.Save($fs); $fs.Close(); $W.Close(); return
 }
 if (-not $C.bnrWelkom.IsVisible -and $C.bnrWelkom.Visibility -eq 'Collapsed') { $W.Add_ContentRendered({ Invoke-Veilig { Get-Bestanden } }) }
-elseif (-not $Tab -and $script:Cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { $W.Add_ContentRendered({ Show-ShareInstelling }) }
+elseif (-not $Tab -and @(Get-ShareOntbreekt).Count) { $W.Add_ContentRendered({ Show-ShareInstelling }) }
 $W.Add_ContentRendered({ try { Test-Update } catch {} })
 [void]$W.ShowDialog()
