@@ -154,6 +154,12 @@ function Get-EolToken([switch]$Vernieuw) {
 # ============================================================== REST-aanroepen
 # HttpWebRequest: werkt gelijk in 5.1 en 7, geeft de foutboodschap van Exact en de rate-limit-headers.
 $script:ApiN = 0; $script:ApiSw = New-Object Diagnostics.Stopwatch
+# Voortgang voor de GUI: "##STAP##dealer|bestand|nr|totaal|tekst" (de GUI toont dat en laat het weg uit het verloop).
+function Write-Stap([string]$bestand, [int]$nr, [int]$totaal, [string]$tekst) { if ($Gui) { Write-Host "##STAP##$Dealer|$bestand|$nr|$totaal|$tekst" } }
+function Format-Duur([double]$s) {   # 42 s / 3 min 12 s / 1 u 05 min
+  $t = [TimeSpan]::FromSeconds([math]::Round($s))
+  if ($t.TotalHours -ge 1) { '{0} u {1:00} min' -f [int][math]::Floor($t.TotalHours), $t.Minutes } elseif ($t.TotalMinutes -ge 1) { '{0} min {1} s' -f [int][math]::Floor($t.TotalMinutes), $t.Seconds } else { "$($t.Seconds) s" }
+}
 function Get-Duur([Diagnostics.Stopwatch]$sw, [int]$n0, [double]$t0) {   # "(12 s, 8 oproepen naar Exact: 9 s)"
   "($([int]$sw.Elapsed.TotalSeconds) s, $($script:ApiN - $n0) oproepen naar Exact: $([int]($script:ApiSw.Elapsed.TotalSeconds - $t0)) s)"
 }
@@ -520,8 +526,9 @@ function Get-AccountBody($a) {
 }
 function Invoke-AccBestand($f) {
   $fout = 0; $n = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $n0 = $script:ApiN; $t0 = $script:ApiSw.Elapsed.TotalSeconds
-  foreach ($a in @(Read-AccBestand $f.FullName)) {
-    $n++
+  $klanten = @(Read-AccBestand $f.FullName); Write-Stap $f.Name 0 $klanten.Count 'klant'
+  foreach ($a in $klanten) {
+    $n++; if ($n % 5 -eq 0) { Write-Stap $f.Name $n $klanten.Count 'klant' }
     try {
       if (-not $a.Code -or -not $a.Name) { throw 'code of naam ontbreekt' }
       if ($Offline) { continue }
@@ -656,9 +663,10 @@ function Initialize-Bestaand($lijst) {
 function Invoke-MutBestand($f) {
   $fout = 0; $n = 0; $nieuw = 0; $al = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $n0 = $script:ApiN; $t0 = $script:ApiSw.Elapsed.TotalSeconds
   $transacties = @(Read-MutBestand $f.FullName)
+  Write-Stap $f.Name 0 $transacties.Count 'boeking'
   if (-not $Offline) { Initialize-Bestaand $transacties }
   foreach ($t in $transacties) {
-    $n++; $sleutel = "$Voor$($t.Dagboek)-$($t.Boekstuk)-$($t.Datum.Substring(0,4))"
+    $n++; if ($n % 5 -eq 0) { Write-Stap $f.Name $n $transacties.Count 'boeking' } $sleutel = "$Voor$($t.Dagboek)-$($t.Boekstuk)-$($t.Datum.Substring(0,4))"
     $soortNaam = if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }
     try {
       # Al geboekt bij een vorige run (bv. bestand dat bleef staan door een fout op een andere boeking): stil overslaan,
@@ -824,7 +832,7 @@ try {
       Write-Host "`n#### Dealer $Dealer -> Exact-administratie $Divisie : $($acc.Count) ACC- en $($mut.Count) MUT-bestanden in $bron$(if ($Proef) { ' (PROEF: niets schrijven of verplaatsen)' } elseif ($Offline) { ' (OFFLINE: enkel lezen en controleren)' })" -ForegroundColor Cyan
 
       if (-not $Krediet -and ($acc.Count -or $mut.Count)) {
-        if (-not $Offline) { $script:Stap = "Opzoektabellen (administratie $Divisie)"; Get-Opzoek -Volledig:($mut.Count -gt 0) -Klantcodes @(Get-Klantcodes (@($acc) + @($mut))) }
+        if (-not $Offline) { $script:Stap = "Opzoektabellen (administratie $Divisie)"; Write-Stap '' 0 0 'Gegevens ophalen uit Exact'; Get-Opzoek -Volledig:($mut.Count -gt 0) -Klantcodes @(Get-Klantcodes (@($acc) + @($mut))) }
         foreach ($f in $acc) {
           $script:Stap = "Klanten $($f.Name)"; Write-Host "`n== $($f.Name)" -ForegroundColor Cyan
           try { $fout = Invoke-AccBestand $f } catch { $fout = 1; Add-Fout $f.Name 'Bestand' '' "Kon het bestand niet lezen: $($_.Exception.Message)"; Write-Host "  FOUT: $($_.Exception.Message)" -ForegroundColor Red }
@@ -879,7 +887,7 @@ try {
     $pj = $null; if ($Proef -and $script:ProefJson.Count) { $pj = Join-Path $root "werk\eol_proef-$stempel.json"; $script:ProefJson | ConvertTo-Json -Depth 10 | Set-Content -Path $pj -Encoding UTF8 }
     Out-GuiJson ([pscustomobject]@{ Code = $code; Proef = [bool]$Proef; Bestanden = $script:Resultaat.ToArray(); Fouten = $script:FoutObj.ToArray(); ProefBestand = $pj; Log = $log; Duur = [int]((Get-Date) - $script:Begin).TotalSeconds; DagRest = $script:DagRest })
   }
-  Write-Host ("Duur: {0:N0} s{1}" -f ((Get-Date) - $script:Begin).TotalSeconds, $(if ($script:DagRest) { ", Exact API nog $($script:DagRest) aanroepen vandaag" }))
+  Write-Host ("Duur: {0}{1}" -f (Format-Duur ((Get-Date) - $script:Begin).TotalSeconds), $(if ($script:DagRest) { ", Exact API nog $($script:DagRest) aanroepen vandaag" }))
   try { Stop-Transcript | Out-Null } catch {}
 }
 exit $code

@@ -297,7 +297,27 @@ $HoofdXaml = @'
       <Border Grid.Column="2" Style="{StaticResource Kaart}" Margin="0" Padding="0">
        <DockPanel>
         <Border x:Name="bnrResultaat" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
-         <TextBlock x:Name="txtResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier na een proef of een verwerking."/>
+         <StackPanel>
+          <TextBlock x:Name="txtResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier na een proef of een verwerking."/>
+          <TextBlock x:Name="txtResultaatSub" FontSize="12" Foreground="#5C6379" Margin="0,3,0,0" Visibility="Collapsed"/>
+          <Grid x:Name="pnlVoortgang" Margin="0,10,0,2" Visibility="Collapsed">
+           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+           <DockPanel>
+            <TextBlock x:Name="icoBezig" FontFamily="Segoe MDL2 Assets" Text="&#xE895;" Foreground="#1F2D6C" FontSize="14" Margin="0,0,9,0" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+             <TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform>
+             <TextBlock.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever"><DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" From="0" To="360" Duration="0:0:1.4"/></Storyboard></BeginStoryboard></EventTrigger></TextBlock.Triggers>
+            </TextBlock>
+            <TextBlock x:Name="txtKlok" DockPanel.Dock="Right" FontSize="13" FontWeight="SemiBold" Foreground="#1F2D6C" VerticalAlignment="Center" Margin="10,0,0,0" Text="0:00"/>
+            <TextBlock x:Name="txtStap" FontSize="13" Foreground="#1F2D6C" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="Starten ..."/>
+           </DockPanel>
+           <Border x:Name="trkVoortgang" Grid.Row="1" Height="6" CornerRadius="3" Background="#D9DDEA" Margin="0,9,0,0">
+            <Border x:Name="barVoortgang" HorizontalAlignment="Left" Width="0" CornerRadius="3">
+             <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#1F2D6C" Offset="0"/><GradientStop Color="#3D63DD" Offset="1"/></LinearGradientBrush></Border.Background>
+            </Border>
+           </Border>
+           <TextBlock x:Name="txtDetail" Grid.Row="2" FontSize="12" Foreground="#5C6379" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+          </Grid>
+         </StackPanel>
         </Border>
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="12,8,12,10">
          <Button x:Name="btnMail" Style="{StaticResource Knop}" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE715;"/><TextBlock Text="Mailen"/></StackPanel></Button>
@@ -728,11 +748,13 @@ function Push-Tekst([string]$t, [switch]$Einde) {
   $script:Rest = if ($Einde) { '' } else { $regels[-1] }
   $af = if ($Einde) { $regels } else { $regels[0..($regels.Count - 2)] }
   if ($regels.Count -le 1 -and -not $Einde) { return }
-  $toon = @($af | Where-Object { $_ -notmatch '^##JSON##' -and $_ -notmatch '^\*{10}|^Transcript|^Windows PowerShell transcript' })
+  $stap = @($af | Where-Object { $_ -match '^##STAP##' }); if ($stap.Count) { Update-Voortgang $stap[-1].Substring(8) }
+  $toon = @($af | Where-Object { $_ -notmatch '^##(JSON|STAP)##' -and $_ -notmatch '^\*{10}|^Transcript|^Windows PowerShell transcript' })
   if ($toon.Count) { Add-Log (($toon -join "`r`n") + "`r`n") }
 }
 $script:Timer.Add_Tick({
   try {
+    Update-Klok
     Push-Tekst (Read-Nieuw)
     if ($script:Proc -and $script:Proc.HasExited) {
       $script:Timer.Stop(); Start-Sleep -Milliseconds 150
@@ -741,6 +763,7 @@ $script:Timer.Add_Tick({
       if ($err) { $err = ($err -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^\s*(\+|At line|At .*\.ps1|CategoryInfo|FullyQualifiedErrorId|~)' }) -join "`r`n" }
       if ($err) { Add-Log "$err`r`n" }
       $code = $script:Proc.ExitCode; $script:Proc = $null
+      $script:LaatsteDuur = $script:RunSw.Elapsed.TotalSeconds; $script:RunSw.Stop(); $C.pnlVoortgang.Visibility = 'Collapsed'
       Set-Bezig $false
       $json = @(($script:Buffer.ToString() -split "`r?`n") | Where-Object { $_ -match '^##JSON##' } | ForEach-Object { $_.Substring(8) | ConvertFrom-Json })
       $klaar = $script:Klaar
@@ -748,7 +771,39 @@ $script:Timer.Add_Tick({
     }
   } catch { $script:Timer.Stop(); Set-Bezig $false; Show-Melding "Fout bij het opvolgen: $($_.Exception.Message)" 'Fout' 'Error' }
 })
-function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg) {
+# ---- voortgang en duur
+$script:RunSw = New-Object Diagnostics.Stopwatch; $script:VgBestanden = @(); $script:VgFrac = 0.0; $script:BezigWat = ''; $script:LaatsteDuur = $null
+function Format-Duur([double]$s) {   # 42 s / 3 min 12 s / 1 u 05 min
+  $t = [TimeSpan]::FromSeconds([math]::Round($s))
+  if ($t.TotalHours -ge 1) { '{0} u {1:00} min' -f [int][math]::Floor($t.TotalHours), $t.Minutes } elseif ($t.TotalMinutes -ge 1) { '{0} min {1} s' -f [int][math]::Floor($t.TotalMinutes), $t.Seconds } else { "$($t.Seconds) s" }
+}
+function Update-Klok {
+  if (-not $script:RunSw.IsRunning) { return }
+  $e = $script:RunSw.Elapsed; $k = if ($e.TotalHours -ge 1) { '{0}:{1:00}:{2:00}' -f [int][math]::Floor($e.TotalHours), $e.Minutes, $e.Seconds } else { '{0}:{1:00}' -f [int][math]::Floor($e.TotalMinutes), $e.Seconds }
+  $C.txtKlok.Text = $k; Set-Voet "Bezig: $($script:BezigWat) ...  $k"
+  $C.barVoortgang.Width = [math]::Max(0.0, $C.trkVoortgang.ActualWidth * [math]::Min(1.0, [double]$script:VgFrac))
+}
+function Update-Voortgang([string]$regel) {   # dealer|bestand|nr|totaal|tekst (van eol_koppeling.ps1 -Gui)
+  $d = $regel -split '\|', 5; if ($d.Count -lt 5) { return }
+  $dealer = $d[0]; $bestand = $d[1]; $nr = [int]$d[2]; $tot = [int]$d[3]; $wat = $d[4]
+  $n = [math]::Max(1, $script:VgBestanden.Count)
+  if ($bestand) {
+    $i = [array]::IndexOf([string[]]$script:VgBestanden, $bestand); if ($i -lt 0) { $i = 0 }
+    # gewogen naar grootte (kB): een bestand met 300 boekingen telt zwaarder dan een met 3
+    $gw = @($script:VgGewicht); if ($gw.Count -ne $script:VgBestanden.Count) { $gw = @(1) * $n }
+    $som = 0.0; foreach ($x in $gw) { $som += $x }; $voor = 0.0; for ($j = 0; $j -lt $i; $j++) { $voor += $gw[$j] }
+    $script:VgFrac = ($voor + $gw[$i] * $(if ($tot) { $nr / $tot } else { 0 })) / [math]::Max(1.0, $som)
+    $C.txtStap.Text = $bestand
+    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  bestand $($i + 1) van $n  ·  $(if ($tot) { "$wat $nr van $tot" } else { 'lezen' })$(if ($dealer) { "  ·  dealer $dealer" })"
+    foreach ($r in $script:Rijen) { $j = [array]::IndexOf([string[]]$script:VgBestanden, $r.Bestand); if ($j -lt 0) { continue }
+      if ($j -lt $i) { if ($r.Status -ne 'Klaar') { $r.Status = 'Klaar'; $r.StatusKleur = $Grijs } } elseif ($j -eq $i) { if ($r.Status -ne 'Bezig ...') { $r.Status = 'Bezig ...'; $r.StatusKleur = $Blauw } } }
+  } else {
+    $C.txtStap.Text = "Dealer $dealer  ·  $wat"
+    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  $n bestand(en)"
+  }
+  Update-Klok
+}
+function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg, [string[]]$Voortgang) {
   if ($script:Proc) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.'; return }
   $script:UitBestand = Join-Path $env:TEMP "eol_gui_$PID.out"; $script:ErrBestand = Join-Path $env:TEMP "eol_gui_$PID.err"
   Remove-Item $script:UitBestand, $script:ErrBestand -Force -ErrorAction SilentlyContinue
@@ -759,6 +814,10 @@ function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [swit
   $script:Proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -WorkingDirectory $Scripts -WindowStyle Hidden `
     -RedirectStandardOutput $script:UitBestand -RedirectStandardError $script:ErrBestand -PassThru
   $null = $script:Proc.Handle   # anders is ExitCode leeg
+  $script:BezigWat = $wat; $script:RunSw.Restart(); $script:VgFrac = 0.0; $script:VgBestanden = @($Voortgang)
+  $script:VgGewicht = @(foreach ($b in $script:VgBestanden) { $r = @($script:Rijen | Where-Object { $_.Bestand -eq $b })[0]; $g = 1.0; if ($r -and $r.Kb) { [void][double]::TryParse(($r.Kb -replace '[^\d]', ''), [ref]$g) }; [math]::Max(1.0, $g) })
+  if ($Voortgang) { $C.txtStap.Text = 'Starten ...'; $C.txtDetail.Text = "$($Voortgang.Count) bestand(en)"; $C.txtKlok.Text = '0:00'; $C.barVoortgang.Width = 0
+    $C.txtResultaatSub.Visibility = 'Collapsed'; $C.pnlVoortgang.Visibility = 'Visible' }
   Set-Bezig $true $wat
   $script:Timer.Start()
 }
@@ -842,14 +901,14 @@ function Start-Verwerking([switch]$Proef) {
   }
   $C.lstFouten.ItemsSource = $null; $C.btnMail.IsEnabled = $false; $C.btnProefBekijk.IsEnabled = $false; $C.btnKopieer.IsEnabled = $false
   Set-Resultaat '#EEF0F7' '#5C6379' $(if ($Proef) { 'Proef bezig: er wordt niets gewijzigd in Exact ...' } else { 'Bezig met verwerken ...' })
-  foreach ($r in $k) { $r.Status = 'Bezig ...'; $r.StatusKleur = $Blauw }
+  foreach ($r in $k) { $r.Status = 'Wacht ...'; $r.StatusKleur = $Grijs }
   $namen = ($k | ForEach-Object Bestand) -join ';'
   $script:LaatsteRun = @{ Proef = [bool]$Proef; Bestanden = @($k | ForEach-Object Bestand) }
   Start-Eol "-Gui $(if ($Proef) { '-Proef ' })-Bestanden $(Quote $namen)" {
     param($json, $code, $err)
     $res = $json | Where-Object { $_.PSObject.Properties['Bestanden'] -and $_.PSObject.Properties['Fouten'] } | Select-Object -Last 1
     Show-Resultaat $res $code $err
-  } $(if ($Proef) { 'Proef' } else { 'Naar Exact sturen' }) -LogLeeg
+  } $(if ($Proef) { 'Proef' } else { 'Naar Exact sturen' }) -LogLeeg -Voortgang @($k | ForEach-Object Bestand)
 }
 function Set-Resultaat([string]$bg, [string]$fg, [string]$t) { $C.bnrResultaat.Background = Get-Kwast $bg; $C.txtResultaat.Foreground = Get-Kwast $fg; $C.txtResultaat.Text = $t }
 function Show-Resultaat($res, $code, $err) {
@@ -888,7 +947,11 @@ function Show-Resultaat($res, $code, $err) {
   $C.btnLogOpen.IsEnabled = [bool]($res -and $res.Log -and (Test-Path $res.Log))
   $C.btnProefBekijk.IsEnabled = [bool]($res -and $res.ProefBestand -and (Test-Path $res.ProefBestand))
   $C.btnMail.IsEnabled = $true; $C.btnKopieer.IsEnabled = $true
-  if ($res -and $res.DagRest) { Set-Voet "Klaar in $($res.Duur) s. Exact API: nog $($res.DagRest) aanroepen vandaag." }
+  $duur = if ($null -ne $script:LaatsteDuur) { Format-Duur $script:LaatsteDuur } elseif ($res -and $res.Duur) { Format-Duur $res.Duur }
+  if ($duur) { $script:LaatsteResultaat | Add-Member Duur $duur -Force
+    $C.txtResultaatSub.Text = "Klaar om $((Get-Date).ToString('HH:mm'))  ·  duurde $duur  ·  $(@($script:LaatsteRun.Bestanden).Count) bestand(en)"
+    $C.txtResultaatSub.Foreground = $C.txtResultaat.Foreground; $C.txtResultaatSub.Visibility = 'Visible' }
+  Set-Voet "Klaar in $duur.$(if ($res -and $res.DagRest) { " Exact API: nog $($res.DagRest) aanroepen vandaag." })"
   # automatisch mailen
   $cfg = $script:Cfg
   if (-not $proef -and $cfg.GuiMailAan -and (($fouten.Count -and $cfg.GuiMailFout) -or (-not $fouten.Count -and $cfg.GuiMailOk))) {
@@ -1063,6 +1126,7 @@ function Copy-Resultaat {
   [void]$sb.AppendLine($(if ($r.Proef) { 'Proef (er is niets gewijzigd in Exact)' } else { 'Verwerking naar Exact Online' }))
   [void]$sb.AppendLine('')
   [void]$sb.AppendLine($C.txtResultaat.Text)
+  if ($r.PSObject.Properties['Duur'] -and $r.Duur) { [void]$sb.AppendLine("Duur: $($r.Duur)") }
   if ($r.Res -and $r.Res.Bestanden) {
     [void]$sb.AppendLine(''); [void]$sb.AppendLine('Bestanden:')
     foreach ($b in @($r.Res.Bestanden)) { [void]$sb.AppendLine("  $($b.Bestand)  -  $(if ($b.Fouten) { "$($b.Fouten) fout(en)" } elseif ($r.Proef) { 'proef OK' } else { 'verwerkt' })") }
@@ -1245,7 +1309,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   $W.Show(); $W.UpdateLayout()
   function Wait-Gui { $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while (($script:Proc -or $script:Timer.IsEnabled) -and $s.Elapsed.TotalSeconds -lt 180) }
   if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
-  if ($env:EOL_GUI_TEST -match 'lijst|proef|echt') { Get-Bestanden; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
@@ -1266,6 +1330,17 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
     Show-Melding "Bijwerken is niet gelukt.`n`nHet gedownloade bestand is niet in orde (controlegetal klopt niet). Er is niets gewijzigd." 'Bijwerken' 'Error'
     Copy-Resultaat; [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-klembord.txt'), [Windows.Clipboard]::GetText(), [Text.Encoding]::UTF8)
     [void](Show-Dialoog -Titel 'Nieuwe versie' -Soort Update -Kop 'Versie 1.2.0 is beschikbaar' -Tekst "Je gebruikt versie $($script:Versie).`n`nWat is er nieuw:`n- Sneller: ongewijzigde klanten worden overgeslagen`n- Knop Kopiëren bij het resultaat" -Voetnoot 'Het programma sluit even af en start daarna vanzelf opnieuw. Je instellingen, de Exact-koppeling en het logboek blijven behouden.' -Ja 'Nu bijwerken' -Nee 'Later')
+  }
+  if ($env:EOL_GUI_TEST -eq 'voortgang') {   # proef op alles, schermafdruk midden in een groot bestand, daarna na afloop
+    foreach ($r in $script:Rijen) { $r.Kies = $r.Kiesbaar }
+    Start-Verwerking -Proef
+    $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while ($s.Elapsed.TotalSeconds -lt 120 -and $script:Proc -and $C.txtDetail.Text -notmatch 'boeking [1-9]\d* van')
+    $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+    $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$W.ActualWidth, [int]$W.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($W); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $fs = [IO.File]::Create(($Schermafdruk -replace '\.png$', '-bezig.png')); $enc.Save($fs); $fs.Close()
+    [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-bezig.txt'), "frac=$($script:VgFrac) bar=$($C.barVoortgang.Width)/$($C.barVoortgang.ActualWidth) trk=$($C.trkVoortgang.ActualWidth) best=$($script:VgBestanden -join ',')")
+    Wait-Gui; Wait-Gui
   }
   if ($env:EOL_GUI_TEST -match '^(proef|echt)$') {
     foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq '000188') { $r.Kies = $true } }
