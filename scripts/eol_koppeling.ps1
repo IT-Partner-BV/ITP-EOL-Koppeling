@@ -153,7 +153,15 @@ function Get-EolToken([switch]$Vernieuw) {
 
 # ============================================================== REST-aanroepen
 # HttpWebRequest: werkt gelijk in 5.1 en 7, geeft de foutboodschap van Exact en de rate-limit-headers.
+$script:ApiN = 0; $script:ApiSw = New-Object Diagnostics.Stopwatch
+function Get-Duur([Diagnostics.Stopwatch]$sw, [int]$n0, [double]$t0) {   # "(12 s, 8 oproepen naar Exact: 9 s)"
+  "($([int]$sw.Elapsed.TotalSeconds) s, $($script:ApiN - $n0) oproepen naar Exact: $([int]($script:ApiSw.Elapsed.TotalSeconds - $t0)) s)"
+}
 function Invoke-Eol([string]$Methode, [string]$Pad, $Body) {
+  $script:ApiN++; $script:ApiSw.Start()
+  try { Invoke-EolKern $Methode $Pad $Body } finally { $script:ApiSw.Stop() }
+}
+function Invoke-EolKern([string]$Methode, [string]$Pad, $Body) {
   $url = if ($Pad -match '^https?://') { $Pad } else { "$EolUrl/api/v1/$Divisie/$Pad" }
   for ($poging = 1; ; $poging++) {
     $req = [Net.HttpWebRequest]::Create($url)
@@ -382,7 +390,8 @@ function Test-Boeking($t) {
 }
 
 # ============================================================== Opzoektabellen in Exact
-function Get-Opzoek([switch]$Volledig) {
+function Get-Opzoek([switch]$Volledig, [string[]]$Klantcodes = @()) {
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $n0 = $script:ApiN; $t0 = $script:ApiSw.Elapsed.TotalSeconds
   # Klanten (ACC) hebben enkel de betalingscondities nodig; grootboek, dagboeken, btw, kostenplaatsen en perioden
   # enkel als er boekingen (MUT) zijn. Scheelt tientallen API-aanroepen per administratie.
   Write-Host 'Opzoektabellen ophalen uit Exact...'
@@ -390,9 +399,9 @@ function Get-Opzoek([switch]$Volledig) {
   $script:Klanten = @{}
   $script:Kostendragers = New-Object 'Collections.Generic.HashSet[string]'; $script:KdNieuw = New-Object 'Collections.Generic.HashSet[string]'
   if (Test-Path $KdCache) { foreach ($c in Get-Content $KdCache) { if ($c) { [void]$script:Kostendragers.Add($c) } } }
-  Get-KlantenBulk
+  Initialize-Klanten $Klantcodes
   if (-not $Volledig) { $script:GL = @{}; $script:Dagboeken = @{}; $script:DagboekBtw = @{}; $script:BtwCodes = @{}; $script:Kostenplaatsen = @{}; $script:Perioden = @()
-    Write-Host "  $($script:Betaalcondities.Count) betalingscondities$(if ($script:KlantInfo) { ", $($script:KlantInfo.Count) klanten" }) (enkel klanten: de rest is niet nodig)"; return }
+    Write-Host "  $($script:Betaalcondities.Count) betalingscondities$(if ($script:KlantGevraagd.Count) { ", $($script:KlantGevraagd.Count) klanten" }) (enkel klanten: de rest is niet nodig) $(Get-Duur $sw $n0 $t0)"; return }
   $script:GL = @{}; foreach ($g in Get-EolAlles 'financial/GLAccounts?$select=ID,Code') { $script:GL["$($g.Code)".Trim()] = $g.ID }
   $script:Dagboeken = @{}; $script:DagboekBtw = @{}; foreach ($j in Get-EolAlles 'financial/Journals?$select=Code,Type,AllowVAT') { $script:Dagboeken["$($j.Code)".Trim()] = $j.Type; $script:DagboekBtw["$($j.Code)".Trim()] = [bool]$j.AllowVAT }
   # Geblokkeerde btw-codes tellen niet mee (Exact weigert ze toch). EolGeenBtwCode = één code of @{ '<dealer>' = '<code>' }.
@@ -405,27 +414,38 @@ function Get-Opzoek([switch]$Volledig) {
   $gb = if ($cfg.EolGeenBtwCode -is [hashtable]) { $cfg.EolGeenBtwCode[$Dealer] } else { $cfg.EolGeenBtwCode }
   if ($gb) {
     $script:GeenBtw = $script:BtwCodes["$gb".Trim()]; $script:GeenBtwOms = $oms["$gb".Trim()]
-    if (-not $script:GeenBtw) { Write-Host "  LET OP: EolGeenBtwCode '$gb' bestaat niet of is geblokkeerd in administratie $Divisie -> regels zonder btw geven een fout" -ForegroundColor Yellow }
+    if (-not $script:GeenBtw) { Write-Host "  LET OP: EolGeenBtwCode '$gb' bestaat niet of is geblokkeerd in administratie $Divisie -> afrondingen tot 0,01 gaan naar de btw van de grootste regel, andere regels zonder btw geven een fout" -ForegroundColor Yellow }
   }
   Write-Host "  btw-code voor regels zonder btw (bv. afronding 756000): $(if ($script:GeenBtw) { "'$($script:GeenBtw.Trim())' $($script:GeenBtwOms)" } else { 'GEEN (zet EolGeenBtwCode in klant.psd1; zie -BtwLijst)' })"
   $script:Kostenplaatsen = @{}; foreach ($c in Get-EolAlles 'hrm/Costcenters?$select=Code') { $script:Kostenplaatsen["$($c.Code)".Trim()] = "$($c.Code)" }
   $script:Perioden = @(Get-EolAlles 'financial/FinancialPeriods?$select=FinYear,FinPeriod,StartDate,EndDate' | ForEach-Object {
     [pscustomobject]@{ Jaar = $_.FinYear; Periode = $_.FinPeriod; Van = (ConvertFrom-EolDatum $_.StartDate).Date; Tot = (ConvertFrom-EolDatum $_.EndDate).Date } })
-  Write-Host "  $($script:GL.Count) grootboekrekeningen, $($script:Dagboeken.Count) dagboeken, $($script:BtwCodes.Count) btw-codes, $($script:Kostenplaatsen.Count) kostenplaatsen, $($script:Betaalcondities.Count) betalingscondities, $($script:Perioden.Count) perioden$(if ($script:KlantInfo) { ", $($script:KlantInfo.Count) klanten" })"
+  Write-Host "  $($script:GL.Count) grootboekrekeningen, $($script:Dagboeken.Count) dagboeken, $($script:BtwCodes.Count) btw-codes, $($script:Kostenplaatsen.Count) kostenplaatsen, $($script:Betaalcondities.Count) betalingscondities, $($script:Perioden.Count) perioden$(if ($script:KlantGevraagd.Count) { ", $($script:KlantGevraagd.Count) klanten" }) $(Get-Duur $sw $n0 $t0)"
 }
-# Alle klanten van de administratie in één keer (bulk-API: 1000 per aanroep) in plaats van één opzoeking per klant.
-# Lukt dat niet, dan valt Find-Klant terug op opzoeken per klant (zoals vroeger).
+# Enkel de klanten die in de bestanden van deze dealer voorkomen, per 15 codes in één oproep (met alle velden, voor de
+# vergelijking bij ACC). Vroeger: alle 17.000+ klanten van de administratie via de bulk-API, wat per dealer minuten kostte.
+# Niet gevonden bij een gevraagde code = bestaat niet. Lukt een oproep niet, dan zoekt Find-Klant die klanten apart op.
 $KlantVelden = 'Name','Phone','Fax','Blocked','IsSales','IsSupplier','VATNumber','AddressLine1','AddressLine2','AddressLine3','Postcode','City','Country','Status','SearchCode','Language','PaymentConditionSales'
-function Get-KlantenBulk {
-  $script:KlantInfo = $null
-  try {
-    $info = @{}
-    foreach ($a in Get-EolAlles "bulk/CRM/Accounts?`$select=ID,Code,$($KlantVelden -join ',')") {
-      $c = "$($a.Code)".Trim(); if (-not $c) { continue }
-      $info[$c] = $a; $kort = $c.TrimStart('0'); if ($kort -and -not $info.ContainsKey($kort)) { $info[$kort] = $a }
-    }
-    $script:KlantInfo = $info
-  } catch { Write-Host "  (klanten in bulk ophalen lukte niet, ik zoek ze een voor een op: $($_.Exception.Message))" -ForegroundColor DarkYellow }
+function Initialize-Klanten([string[]]$codes) {
+  $script:KlantInfo = @{}; $script:KlantGevraagd = New-Object 'Collections.Generic.HashSet[string]'
+  $uniek = @($codes | Where-Object { $_ } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
+  for ($i = 0; $i -lt $uniek.Count; $i += 15) {
+    $deel = $uniek[$i..([math]::Min($i + 14, $uniek.Count - 1))]
+    $voorw = @(foreach ($c in $deel) { @($c, $c.TrimStart('0')) | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { "Code eq '$(Esc $_.PadLeft(18))'" } }) -join ' or '
+    try {
+      foreach ($a in @(Get-EolAlles "crm/Accounts?`$filter=$voorw&`$select=ID,Code,$($KlantVelden -join ',')")) {
+        $c = "$($a.Code)".Trim(); if (-not $c) { continue }
+        $script:KlantInfo[$c] = $a; $kort = $c.TrimStart('0'); if ($kort -and -not $script:KlantInfo.ContainsKey($kort)) { $script:KlantInfo[$kort] = $a }
+      }
+      foreach ($c in $deel) { [void]$script:KlantGevraagd.Add($c) }
+    } catch { Write-Host "  (klanten vooraf ophalen lukte niet, ik zoek ze een voor een op: $($_.Exception.Message))" -ForegroundColor DarkYellow; break }
+  }
+}
+# Klantcodes uit de ACC- en MUT-bestanden (onleesbare bestanden overslaan: die geven later hun eigen fout).
+function Get-Klantcodes($bestanden) {
+  foreach ($f in $bestanden) {
+    try { $x = Read-EolXml $f.FullName; foreach ($n in $x.SelectNodes('/eExact/Accounts/Account/@code | //GLTransactionLine/Account/@code')) { $n.Value } } catch {}
+  }
 }
 # Zelfde gegevens als in Exact? Dan hoeft de klant niet opnieuw bijgewerkt te worden.
 function Test-KlantGelijk($body, $bestaand) {
@@ -453,7 +473,7 @@ $script:Resultaat = New-Object Collections.Generic.List[object]
 function Find-Klant([string]$code) {
   if ($Offline) { return "<klant $code>" }
   if ($script:Klanten.ContainsKey($code)) { return $script:Klanten[$code] }
-  if ($null -ne $script:KlantInfo) {   # alle klanten zijn al opgehaald: niet gevonden = bestaat niet
+  if ($null -ne $script:KlantInfo -and $script:KlantGevraagd.Contains($code.Trim())) {   # vooraf opgevraagd: niet gevonden = bestaat niet
     $a = $script:KlantInfo[$code.Trim()]; if (-not $a -and $code.TrimStart('0')) { $a = $script:KlantInfo[$code.TrimStart('0')] }
     if ($a) { $script:Klanten[$code] = $a.ID; return $a.ID }
     return $null
@@ -499,18 +519,24 @@ function Get-AccountBody($a) {
   $b
 }
 function Invoke-AccBestand($f) {
-  $fout = 0; $n = 0
+  $fout = 0; $n = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $n0 = $script:ApiN; $t0 = $script:ApiSw.Elapsed.TotalSeconds
   foreach ($a in @(Read-AccBestand $f.FullName)) {
     $n++
     try {
       if (-not $a.Code -or -not $a.Name) { throw 'code of naam ontbreekt' }
       if ($Offline) { continue }
-      if ($a.PaymentConditionSales) {   # vooraf nakijken: duidelijke fout zonder aanroep (Exact zegt enkel "Ongeldige referentie")
-        if (-not $script:Betaalcondities.ContainsKey("$($a.PaymentConditionSales)".Trim())) { throw "betalingsvoorwaarde '$($a.PaymentConditionSales)' bestaat niet in Exact (administratie $Divisie)" }
-        $a.PaymentConditionSales = $script:Betaalcondities["$($a.PaymentConditionSales)".Trim()]
+      $id = Find-Klant $a.Code
+      # Betalingsvoorwaarde vooraf nakijken (Exact zegt enkel "Ongeldige referentie"). Bestaat ze niet in deze administratie:
+      # nieuwe klant = fout; bestaande klant = bijwerken zonder de betalingsvoorwaarde (die in Exact blijft) + melding.
+      $bvWeg = $null
+      if ($a.PaymentConditionSales) {
+        if ($script:Betaalcondities.ContainsKey("$($a.PaymentConditionSales)".Trim())) { $a.PaymentConditionSales = $script:Betaalcondities["$($a.PaymentConditionSales)".Trim()] }
+        elseif (-not $id) { throw "betalingsvoorwaarde '$($a.PaymentConditionSales)' bestaat niet in Exact (administratie $Divisie)" }
+        else { $bvWeg = "$($a.PaymentConditionSales)".Trim() }
       }
       $body = Get-AccountBody $a
-      $id = Find-Klant $a.Code
+      if ($bvWeg) { $body.Remove('PaymentConditionSales')
+        Write-Host "  LET OP klant $($a.Code) $($a.Name): betalingsvoorwaarde '$bvWeg' uit het DMS bestaat niet in administratie $Divisie; de betalingsvoorwaarde in Exact blijft ongewijzigd" -ForegroundColor Yellow }
       $bestaand = $null
       if ($id -and $script:KlantInfo) { $bestaand = $script:KlantInfo[$a.Code.Trim()]; if (-not $bestaand -and $a.Code.TrimStart('0')) { $bestaand = $script:KlantInfo[$a.Code.TrimStart('0')] } }
       $gelijk = $id -and (Test-KlantGelijk $body $bestaand)
@@ -524,7 +550,7 @@ function Invoke-AccBestand($f) {
       Write-Host "  klant $($a.Code) $($a.Name): $hoe"
     } catch { $fout++; Add-Fout $f.Name "Klant" "$($a.Code) $($a.Name)" $_.Exception.Message; Write-Host "  FOUT klant $($a.Code): $($_.Exception.Message)" -ForegroundColor Red }
   }
-  Write-Host "  $n klanten, $fout fout(en)"
+  Write-Host "  $n klanten, $fout fout(en) $(Get-Duur $sw $n0 $t0)"
   return $fout
 }
 
@@ -628,7 +654,7 @@ function Initialize-Bestaand($lijst) {
   }
 }
 function Invoke-MutBestand($f) {
-  $fout = 0; $n = 0; $nieuw = 0; $al = 0
+  $fout = 0; $n = 0; $nieuw = 0; $al = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $n0 = $script:ApiN; $t0 = $script:ApiSw.Elapsed.TotalSeconds
   $transacties = @(Read-MutBestand $f.FullName)
   if (-not $Offline) { Initialize-Bestaand $transacties }
   foreach ($t in $transacties) {
@@ -661,7 +687,7 @@ function Invoke-MutBestand($f) {
     } catch { $fout++; Add-Fout $f.Name $soortNaam "$sleutel (type $($t.Soort))" $_.Exception.Message; Write-Host "  FOUT $soortNaam ${sleutel}: $($_.Exception.Message)" -ForegroundColor Red }
     if ($script:DagRest -and $script:DagRest -lt 100) { Add-Fout $f.Name "Algemeen" "" "Daglimiet van de Exact API bijna bereikt (nog $($script:DagRest)); gestopt, de rest volgt morgen."; $fout++; break }
   }
-  Write-Host "  $n boekingen: $nieuw $(if ($Proef -or $Offline) { 'te boeken' } else { 'geboekt' }), $al stonden al, $fout fout(en)"
+  Write-Host "  $n boekingen: $nieuw $(if ($Proef -or $Offline) { 'te boeken' } else { 'geboekt' }), $al stonden al, $fout fout(en) $(Get-Duur $sw $n0 $t0)"
   return $fout
 }
 function Move-Verwerkt($f) {
@@ -798,7 +824,7 @@ try {
       Write-Host "`n#### Dealer $Dealer -> Exact-administratie $Divisie : $($acc.Count) ACC- en $($mut.Count) MUT-bestanden in $bron$(if ($Proef) { ' (PROEF: niets schrijven of verplaatsen)' } elseif ($Offline) { ' (OFFLINE: enkel lezen en controleren)' })" -ForegroundColor Cyan
 
       if (-not $Krediet -and ($acc.Count -or $mut.Count)) {
-        if (-not $Offline) { $script:Stap = "Opzoektabellen (administratie $Divisie)"; Get-Opzoek -Volledig:($mut.Count -gt 0) }
+        if (-not $Offline) { $script:Stap = "Opzoektabellen (administratie $Divisie)"; Get-Opzoek -Volledig:($mut.Count -gt 0) -Klantcodes @(Get-Klantcodes (@($acc) + @($mut))) }
         foreach ($f in $acc) {
           $script:Stap = "Klanten $($f.Name)"; Write-Host "`n== $($f.Name)" -ForegroundColor Cyan
           try { $fout = Invoke-AccBestand $f } catch { $fout = 1; Add-Fout $f.Name 'Bestand' '' "Kon het bestand niet lezen: $($_.Exception.Message)"; Write-Host "  FOUT: $($_.Exception.Message)" -ForegroundColor Red }
