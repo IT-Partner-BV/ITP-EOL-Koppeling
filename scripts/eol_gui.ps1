@@ -553,8 +553,9 @@ function Show-Dialoog {
   if (-not $GeenStandaard) { $g.ja.IsDefault = $true }
   if ($Soort -in 'Warning', 'Error') { $g.streep.Visibility = 'Collapsed' }
   if ($Soort -eq 'Error') { $g.ja.Background = Get-Kwast '#9B1F18'; $g.ja.BorderBrush = Get-Kwast '#9B1F18' }
-  $script:DlgAntwoord = $false
-  $g.ja.Add_Click({ $script:DlgAntwoord = $true; $d.Close() }.GetNewClosure())
+  # Antwoord via een gedeeld object: in een GetNewClosure-blok wijst $script: naar een eigen bereik.
+  $antw = @{ Ja = $false }
+  $g.ja.Add_Click({ $antw.Ja = $true; $d.Close() }.GetNewClosure())
   $g.nee.Add_Click({ $d.Close() }.GetNewClosure())
   $g.kop.Add_MouseLeftButtonDown({ try { $d.DragMove() } catch {} }.GetNewClosure())
   if ($W -and $W.IsLoaded) { $d.Owner = $W; $d.WindowStartupLocation = 'CenterOwner' } else { $d.WindowStartupLocation = 'CenterScreen'; $d.Topmost = $true }
@@ -566,8 +567,12 @@ function Show-Dialoog {
     $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
     $script:DlgNr++; $fs = [IO.File]::Create(($script:DlgSchermafdruk -f $script:DlgNr)); $enc.Save($fs); $fs.Close(); $d.Close(); return $true
   }
+  if ($script:DlgKlik) {   # testmodus: echte klik op een knop nabootsen (Ja/Nee/Esc) en het antwoord teruggeven
+    $wat = $script:DlgKlik; $d.Add_ContentRendered({
+      if ($wat -eq 'Esc') { $d.Close() } else { $k = if ($wat -eq 'Ja') { $g.ja } else { $g.nee }; $k.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))) } }.GetNewClosure())
+  }
   [void]$d.ShowDialog()
-  $script:DlgAntwoord
+  $antw.Ja
 }
 function Show-Melding([string]$tekst, [string]$titel = 'Exact Online-koppeling', [string]$soort = 'Information') {
   # eerste alinea = kop, de rest = uitleg
@@ -1109,11 +1114,11 @@ function Test-Update([switch]$Handmatig) {
   if ($Handmatig) { Set-Voet 'Zoeken naar een nieuwe versie ...' }
   try { $wc = New-WebClient; $script:UpdateTaak = $wc.DownloadStringTaskAsync($url) }
   catch { if ($Handmatig) { Show-Melding "Kon niet controleren op updates.`n`n$($_.Exception.Message)" 'Updates' 'Warning' }; return }
-  $start = Get-Date
+  $script:UpdateStart = Get-Date; $script:UpdateHandmatig = [bool]$Handmatig
   $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(250)
   $t.Add_Tick({
-    $taak = $script:UpdateTaak
-    if (-not $taak.IsCompleted -and ((Get-Date) - $start).TotalSeconds -lt 8) { return }
+    $taak = $script:UpdateTaak; $Handmatig = $script:UpdateHandmatig
+    if (-not $taak.IsCompleted -and ((Get-Date) - $script:UpdateStart).TotalSeconds -lt 8) { return }
     $this.Stop(); $script:UpdateTaak = $null
     try {
       if (-not $taak.IsCompleted) { throw 'GitHub antwoordt niet (time-out).' }
@@ -1125,7 +1130,7 @@ function Test-Update([switch]$Handmatig) {
       $m = $_.Exception.Message; if ($m -match '\(404\)') { $m = 'Er is nog geen versie gepubliceerd op GitHub.' }
       if ($Handmatig) { Set-Voet 'Klaar.'; Show-Melding "Kon niet controleren op updates.`n`n$m" 'Updates' 'Warning' }
     }
-  }.GetNewClosure())
+  })
   $t.Start()
 }
 function Invoke-UpdateVraag($rel) {
@@ -1243,6 +1248,16 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
+    $uit = foreach ($k in 'Ja', 'Nee', 'Esc') { $script:DlgKlik = $k; "$k=$(Show-Dialoog -Kop 'Test' -Tekst 'klik' -Ja 'Ja' -Nee 'Nee')" }
+    $script:DlgKlik = 'Ja'; $uit += "Confirm-Vraag=$(Confirm-Vraag "Vraag?`n`nUitleg")"; $script:DlgKlik = $null
+    [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-klik.txt'), ($uit -join ' '))
+  }
+  if ($env:EOL_GUI_TEST -eq 'update') {   # opstartcontrole: doen alsof we 1.0.0 zijn; bijwerken zelf niet uitvoeren
+    $script:Cfg.UpdateUit = $false; $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0
+    $script:Versie = '1.0.0'; function Install-Update($rel) { Set-Voet "TEST: zou bijwerken naar $($rel.Versie) ($($rel.Naam), sha256 $($rel.Sha256.Substring(0,12)))" }
+    Test-Update; $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while ($s.Elapsed.TotalSeconds -lt 10 -and -not ($C.lblVoet.Text -like 'TEST*'))
+  }
   if ($env:EOL_GUI_TEST -eq 'dialoog') {   # alle soorten dialogen als PNG + hoofdvenster na een echte run
     Get-Bestanden; Wait-Gui
     foreach ($r in $script:Rijen) { $r.Kies = ($r.Kiesbaar -and $r.Soort -eq 'MUT') }
