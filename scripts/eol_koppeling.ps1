@@ -67,7 +67,7 @@ if (Test-Path $instPad) { $o = Import-PowerShellDataFile $instPad; foreach ($s i
 $Inv = [Globalization.CultureInfo]::InvariantCulture
 $Klant = if ($cfg.Klant) { $cfg.Klant } else { 'DMS' }
 $EolUrl = if ($cfg.EolUrl) { "$($cfg.EolUrl)".TrimEnd('/') } else { 'https://start.exactonline.be' }
-# Eén dealer (EolDealer + EolDivisie) of meerdere: EolDealers = @{ '000188' = 14055; '000189' = 13977 } (dealer -> division).
+# Eén dealer (EolDealer + EolDivisie) of meerdere: EolDealers = @{ '000123' = 12345; '000124' = 12346 } (dealer -> division).
 # Bij meerdere dealers krijgt elke dealer zijn eigen administratie, opzoektabellen, register-sleutels en kredietbestand.
 $Meerdere = $cfg.EolDealers -is [hashtable] -and $cfg.EolDealers.Count -gt 0
 $Paren = if ($Meerdere) { @($cfg.EolDealers.GetEnumerator() | Sort-Object Name | ForEach-Object { [pscustomobject]@{ Dealer = "$($_.Name)"; Divisie = [int]$_.Value } }) }
@@ -614,7 +614,7 @@ function Get-MemoriaalBody($t) {
 }
 # Bestaat dit boekstuk (dagboek + nummer, zelfde BOEKJAAR) al in Exact? -> EntryID of $null
 # Exact nummert per dagboek per boekjaar. Het boekjaar volgt uit de perioden van de administratie en is niet altijd het
-# kalenderjaar (bv. 14055: december 2026 = boekjaar 2027). GeneralJournalEntries heeft FinancialYear; SalesEntries niet
+# kalenderjaar (bv. boekjaar oktober-september: december 2026 = boekjaar 2027). GeneralJournalEntries heeft FinancialYear; SalesEntries niet
 # (alleen EntryDate), daar wordt het boekjaar uit de datum en de perioden afgeleid.
 function Get-Boekjaar([datetime]$d) { try { "$((Get-Periode $d).Jaar)" } catch { "$($d.Year)" } }
 function Find-Boeking($t) {

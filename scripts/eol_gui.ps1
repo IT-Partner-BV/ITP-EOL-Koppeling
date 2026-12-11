@@ -401,7 +401,7 @@ $HoofdXaml = @'
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="4. Dealers en Exact-administraties"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Elk dealernummer in de bestandsnaam (ACC_000188_...) wordt in zijn eigen Exact-administratie geboekt. Haal de lijst op na het aanmelden, selecteer een dealer en dubbelklik op een administratie."/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Elk dealernummer in de bestandsnaam (ACC_000123_...) wordt in zijn eigen Exact-administratie geboekt. Haal de lijst op na het aanmelden, selecteer een dealer en dubbelklik op een administratie."/>
           <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="170">
            <DataGrid x:Name="dgDealers" AutoGenerateColumns="False" SelectionMode="Single">
             <DataGrid.Columns>
@@ -516,7 +516,7 @@ $Kwast = New-Object Windows.Media.BrushConverter
 function Get-Kwast([string]$k) { $Kwast.ConvertFromString($k) }
 $Groen = '#17683F'; $Rood = '#B3261E'; $Oranje = '#A33F06'; $Grijs = '#8188A0'; $Blauw = '#1F2D6C'
 # Eigen dialoogvenster in de stijl van het programma (in plaats van de grijze Windows-melding).
-#   -Kop: vette eerste regel; -Tekst: uitleg; -Lijst: rijen @(@('14055','Naam'), ...) in een kader; -Voetnoot: kleine tekst onderaan
+#   -Kop: vette eerste regel; -Tekst: uitleg; -Lijst: rijen @(@('12345','Naam'), ...) in een kader; -Voetnoot: kleine tekst onderaan
 #   -Soort: Information | Question | Warning | Error | Update; -Ja/-Nee: knopteksten (geen -Nee = enkel OK). Geeft $true bij -Ja.
 $DialoogXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1383,7 +1383,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
     Wait-Gui; Wait-Gui
   }
   if ($env:EOL_GUI_TEST -match '^(proef|echt)$') {
-    foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq '000188') { $r.Kies = $true } }
+    foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq @($script:Rijen | Where-Object Kiesbaar)[0].Dealer) { $r.Kies = $true } }
     if ($env:EOL_GUI_TEST -match 'echt' -and -not $script:DlgSchermafdruk) { function Show-Dialoog { $true } }
     Start-Verwerking -Proef:($env:EOL_GUI_TEST -match 'proef'); Wait-Gui; Wait-Gui
   }
