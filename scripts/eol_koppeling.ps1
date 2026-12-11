@@ -388,7 +388,7 @@ function Get-Opzoek([switch]$Volledig) {
   Write-Host 'Opzoektabellen ophalen uit Exact...'
   $script:Betaalcondities = @{}; foreach ($c in Get-EolAlles 'cashflow/PaymentConditions?$select=Code') { $script:Betaalcondities["$($c.Code)".Trim()] = "$($c.Code)" }
   $script:Klanten = @{}
-  $script:Kostendragers = New-Object 'Collections.Generic.HashSet[string]'
+  $script:Kostendragers = New-Object 'Collections.Generic.HashSet[string]'; $script:KdNieuw = New-Object 'Collections.Generic.HashSet[string]'
   if (Test-Path $KdCache) { foreach ($c in Get-Content $KdCache) { if ($c) { [void]$script:Kostendragers.Add($c) } } }
   Get-KlantenBulk
   if (-not $Volledig) { $script:GL = @{}; $script:Dagboeken = @{}; $script:DagboekBtw = @{}; $script:BtwCodes = @{}; $script:Kostenplaatsen = @{}; $script:Perioden = @()
@@ -469,7 +469,7 @@ function Find-Klant([string]$code) {
 }
 function Confirm-Kostendrager([string]$code, [string]$oms) {
   if (-not $code -or $Offline -or $script:Kostendragers.Contains($code)) { return }
-  $r = Get-EolEerste "hrm/Costunits?`$filter=Code eq '$(Esc $code)'&`$select=ID"
+  $r = if ($script:KdNieuw.Contains($code)) { $null } else { Get-EolEerste "hrm/Costunits?`$filter=Code eq '$(Esc $code)'&`$select=ID" }
   if (-not $r) {
     if ($Proef) { Write-Host "  (proef) kostendrager $code '$oms' zou aangemaakt worden"; [void]$script:Kostendragers.Add($code); return }
     $null = Invoke-Eol POST 'hrm/Costunits' @{ Code = $code; Description = $(if ($oms) { $oms } else { $code }) }
@@ -532,8 +532,11 @@ function Get-VerkoopBody($t) {
   $kop = @($t.Regels | Where-Object { $_.Klant })[0]
   $klantId = Find-Klant $kop.Klant
   if (-not $klantId) { throw "klant $($kop.Klant) bestaat niet in Exact (nog niet aangemaakt via een ACC-bestand?)" }
-  $lijnen = New-Object Collections.Generic.List[object]
+  $lijnen = New-Object Collections.Generic.List[object]; $cent = [decimal]0; $centLijnen = @()
   foreach ($r in @($t.Regels | Where-Object { -not $_.Klant })) {
+    # Afrondingsregel (max. 1 cent, zonder btw) en geen btw-code zonder btw in deze administratie: de cent gaat naar de btw
+    # van de grootste regel (zie onder), zodat het totaal en de btw gelijk zijn aan die op de factuur.
+    if (-not $r.HeeftBtw -and -not $script:GeenBtw -and [math]::Abs([decimal]$r.Bedrag) -le 0.01) { $cent += [decimal]$r.Bedrag; $centLijnen += "$($r.Lijn) ($($r.GL))"; continue }
     if (-not $script:GL.ContainsKey($r.GL)) { throw "grootboekrekening $($r.GL) bestaat niet in Exact" }
     if ($r.HeeftBtw) { if (-not $script:BtwCodes.ContainsKey($r.Btw)) { throw "btw-code '$($r.Btw)' bestaat niet in Exact" }; $btw = $script:BtwCodes[$r.Btw] }
     else { if (-not $script:GeenBtw) { throw "lijn $($r.Lijn) ($($r.GL)) heeft geen btw; geen btw-code zonder btw gekend (EolGeenBtwCode in klant.psd1)" }; $btw = $script:GeenBtw }
@@ -544,6 +547,12 @@ function Get-VerkoopBody($t) {
     if ($r.Kostendrager) { Confirm-Kostendrager $r.Kostendrager $r.KdOmschrijving; $l.CostUnit = $r.Kostendrager }
     if ($r.Aantal) { $l.Quantity = [double]::Parse($r.Aantal, $Inv) }
     $lijnen.Add($l)
+  }
+  if ($cent -ne 0) {
+    $grootste = @($lijnen | Where-Object { $_.VATAmountFC -ne 0 } | Sort-Object { [math]::Abs([decimal]$_.AmountFC) } -Descending)[0]
+    if (-not $grootste) { throw "lijn $($centLijnen -join ', ') heeft geen btw; geen btw-code zonder btw gekend (EolGeenBtwCode in klant.psd1)" }
+    $grootste.VATAmountFC = [decimal]$grootste.VATAmountFC - $cent
+    Write-Host "  afronding $($cent.ToString('0.00', $Inv)) (lijn $($centLijnen -join ', ')) verwerkt in de btw van de grootste regel" -ForegroundColor DarkGray
   }
   $b = [ordered]@{ Journal = $t.Dagboek; Customer = $klantId; EntryNumber = $t.Boekstuk; Type = $t.Soort; EntryDate = $t.Datum; Currency = 'EUR'
                    Description = $kop.Omschrijving; SalesEntryLines = $lijnen.ToArray() }
@@ -575,6 +584,8 @@ function Get-MemoriaalBody($t) {
 function Get-Boekjaar([datetime]$d) { try { "$((Get-Periode $d).Jaar)" } catch { "$($d.Year)" } }
 function Find-Boeking($t) {
   $jaar = Get-Boekjaar ([datetime]::ParseExact($t.Datum, 'yyyy-MM-dd', $Inv))
+  $soort = if ($t.Soort -in 20, 21) { 'V' } else { 'M' }
+  if ($null -ne $script:Bestaand -and $script:BestaandDagboek.Contains("$soort|$($t.Dagboek)")) { return $script:Bestaand["$soort|$($t.Dagboek)|$($t.Boekstuk)|$jaar"] }
   if ($t.Soort -in 20, 21) {
     foreach ($e in @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,EntryDate")) {
       if ((Get-Boekjaar (ConvertFrom-EolDatum $e.EntryDate)) -eq $jaar) { return $e.EntryID }
@@ -586,9 +597,41 @@ function Find-Boeking($t) {
   }
   $null
 }
+# Snelheid: vooraf in één keer per dagboek opvragen welke boekstukken uit dit bestand al in Exact staan (nummerbereik),
+# en welke kostendragers al bestaan (per 25 codes). Zonder dit kost elke boeking en elke nieuwe kostendrager een
+# aparte oproep, en Exact laat er maar 60 per minuut toe. Lukt het vooraf ophalen niet, dan per boeking zoals vroeger.
+$script:Bestaand = $null; $script:BestaandDagboek = New-Object 'Collections.Generic.HashSet[string]'
+function Initialize-Bestaand($lijst) {
+  $script:Bestaand = @{}; $script:BestaandDagboek.Clear()
+  foreach ($g in @($lijst | Group-Object { "$(if ($_.Soort -in 20, 21) { 'V' } else { 'M' })|$($_.Dagboek)" })) {
+    $soort, $dagboek = $g.Name -split '\|', 2
+    $nrs = @($g.Group | ForEach-Object { [int64]$_.Boekstuk } | Sort-Object); $van = $nrs[0]; $tot = $nrs[-1]
+    try {
+      if ($soort -eq 'V') {
+        foreach ($e in @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $dagboek)' and EntryNumber ge $van and EntryNumber le $tot&`$select=EntryID,EntryNumber,EntryDate")) {
+          $script:Bestaand["V|$dagboek|$($e.EntryNumber)|$(Get-Boekjaar (ConvertFrom-EolDatum $e.EntryDate))"] = $e.EntryID }
+      } else {
+        foreach ($e in @(Get-EolAlles "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $dagboek)' and EntryNumber ge $van and EntryNumber le $tot&`$select=EntryID,EntryNumber,FinancialYear")) {
+          $script:Bestaand["M|$dagboek|$($e.EntryNumber)|$($e.FinancialYear)"] = $e.EntryID }
+      }
+      [void]$script:BestaandDagboek.Add($g.Name)
+    } catch { Write-Host "  (bestaande boekingen dagboek $dagboek vooraf ophalen lukte niet, per boeking: $($_.Exception.Message))" -ForegroundColor DarkYellow }
+  }
+  $codes = @($lijst | ForEach-Object { $_.Regels } | ForEach-Object { $_.Kostendrager } | Where-Object { $_ -and -not $script:Kostendragers.Contains($_) } | Sort-Object -Unique)
+  for ($i = 0; $i -lt $codes.Count; $i += 25) {
+    $deel = $codes[$i..([math]::Min($i + 24, $codes.Count - 1))]
+    try {
+      foreach ($c in @(Get-EolAlles "hrm/Costunits?`$filter=$(($deel | ForEach-Object { "Code eq '$(Esc $_)'" }) -join ' or ')&`$select=Code")) {
+        [void]$script:Kostendragers.Add("$($c.Code)"); if (-not $Proef) { Add-Content -Path $KdCache -Value "$($c.Code)" -Encoding UTF8 } }
+      foreach ($c in $deel) { if (-not $script:Kostendragers.Contains($c)) { [void]$script:KdNieuw.Add($c) } }
+    } catch { Write-Host "  (kostendragers vooraf ophalen lukte niet: $($_.Exception.Message))" -ForegroundColor DarkYellow; break }
+  }
+}
 function Invoke-MutBestand($f) {
   $fout = 0; $n = 0; $nieuw = 0; $al = 0
-  foreach ($t in @(Read-MutBestand $f.FullName)) {
+  $transacties = @(Read-MutBestand $f.FullName)
+  if (-not $Offline) { Initialize-Bestaand $transacties }
+  foreach ($t in $transacties) {
     $n++; $sleutel = "$Voor$($t.Dagboek)-$($t.Boekstuk)-$($t.Datum.Substring(0,4))"
     $soortNaam = if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }
     try {
