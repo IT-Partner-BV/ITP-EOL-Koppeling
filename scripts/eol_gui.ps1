@@ -1,0 +1,1267 @@
+﻿<#
+.SYNOPSIS
+  Exact Online-koppeling (GDS -> Exact) - programma voor de gebruiker.
+.DESCRIPTION
+  Grafische schil rond eol_koppeling.ps1 (dat het echte werk doet, ook in de geplande taak):
+  - Verwerken: ACC/MUT-bestanden op de GDS-share oplijsten, inhoud bekijken, aanvinken, proef of echt naar Exact
+  - Instellingen: share + gebruiker/wachtwoord, Exact-app (client id/secret/redirect), aanmelden bij Exact,
+    dealers -> administraties, btw-code, mail via Outlook
+  - Logboek: vorige runs
+  Instellingen gaan naar ..\eol_instellingen.psd1 (klant.psd1 blijft onaangeroerd); geheimen enkel DPAPI in %APPDATA%\DmsAgent.
+  Starten: snelkoppeling op het bureaublad (Installeer.cmd), of: powershell -ExecutionPolicy Bypass -File eol_gui.ps1
+.PARAMETER Schermafdruk
+  Enkel voor testen: venster opbouwen, als PNG bewaren en sluiten.
+#>
+param([string]$Schermafdruk, [string]$Tab)
+$ErrorActionPreference = 'Stop'
+# Gestart vanuit PowerShell 7? Dan staat diens modulemap in PSModulePath en vindt 5.1 zijn eigen modules niet
+# (Import-PowerShellDataFile onbekend). Opkuisen; het kindproces (eol_koppeling.ps1) erft het opgekuiste pad.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+  $env:PSModulePath = (@($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -notmatch '\\PowerShell\\7|\\Documents\\PowerShell\\Modules|\\Program Files\\PowerShell\\Modules' }) + "$PSHOME\Modules" | Select-Object -Unique) -join ';'
+}
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+
+$Scripts = $PSScriptRoot
+$Root = (Resolve-Path (Join-Path $Scripts '..')).Path
+$Koppeling = Join-Path $Scripts 'eol_koppeling.ps1'
+$InstBestand = Join-Path $Root 'eol_instellingen.psd1'
+$NL = [Globalization.CultureInfo]::GetCultureInfo('nl-BE')
+
+if (-not ('EolRij' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System.ComponentModel;
+public class EolBasis : INotifyPropertyChanged {
+  public event PropertyChangedEventHandler PropertyChanged;
+  protected void P(string n) { var h = PropertyChanged; if (h != null) h(this, new PropertyChangedEventArgs(n)); }
+}
+public class EolRij : EolBasis {
+  bool kies; public bool Kies { get { return kies; } set { kies = value; P("Kies"); } }
+  public bool Kiesbaar { get; set; }
+  public string Soort { get; set; } public string SoortKleur { get; set; }
+  public string Dealer { get; set; } public string Administratie { get; set; }
+  public string Bestand { get; set; } public string Datum { get; set; } public string Aantal { get; set; } public string Kb { get; set; }
+  string status; public string Status { get { return status; } set { status = value; P("Status"); } }
+  string kleur; public string StatusKleur { get { return kleur; } set { kleur = value; P("StatusKleur"); } }
+}
+public class EolDealerRij : EolBasis {
+  string d, a, n;
+  public string Dealer { get { return d; } set { d = value; P("Dealer"); } }
+  public string Administratie { get { return a; } set { a = value; P("Administratie"); } }
+  public string Naam { get { return n; } set { n = value; P("Naam"); } }
+}
+public class EolFout { public string Kop { get; set; } public string Bestand { get; set; } public string Melding { get; set; } public string Uitleg { get; set; } }
+'@
+}
+
+# ================================================================= instellingen
+function Get-Cfg {
+  $c = Import-PowerShellDataFile (Join-Path $Root 'klant.psd1')
+  if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in @($o.Keys)) { $c[$k] = $o[$k] } }
+  $c
+}
+$script:Cfg = Get-Cfg
+$Klant = if ($script:Cfg.Klant) { $script:Cfg.Klant } else { 'Dealer' }
+$Kluis = Join-Path $env:APPDATA "DmsAgent\$($script:Cfg.Prefix)-eol.xml"
+$ShareKluis = Join-Path $env:APPDATA "DmsAgent\$($script:Cfg.Prefix)-share.xml"
+
+function ConvertTo-Psd1Waarde($v) {
+  if ($null -eq $v) { return "''" }
+  if ($v -is [bool]) { if ($v) { return '$true' } else { return '$false' } }
+  if ($v -is [int] -or $v -is [long]) { return "$v" }
+  if ($v -is [Collections.IDictionary]) {
+    $d = foreach ($k in ($v.Keys | Sort-Object)) { "'$("$k" -replace "'", "''")' = $(ConvertTo-Psd1Waarde $v[$k])" }
+    return '@{ ' + (@($d) -join '; ') + ' }'
+  }
+  "'" + ("$v" -replace "'", "''") + "'"
+}
+function Save-InstellingenBestand([hashtable]$h) {
+  $regels = @('# Instellingen van het programma "Exact Online-koppeling" (eol_gui.ps1).', '# Overschrijven klant.psd1. Liefst aanpassen via het programma.', '@{')
+  foreach ($k in ($h.Keys | Sort-Object)) { $regels += "  $k = $(ConvertTo-Psd1Waarde $h[$k])" }
+  $regels += '}'
+  if (Test-Path $InstBestand) { Copy-Item $InstBestand "$InstBestand.vorige" -Force }
+  Set-Content -Path $InstBestand -Value $regels -Encoding UTF8
+  $script:Cfg = Get-Cfg
+}
+
+# ================================================================= XAML
+$Stijl = @'
+<SolidColorBrush x:Key="Navy" Color="#1F2D6C"/>
+<SolidColorBrush x:Key="Accent" Color="#1F2D6C"/>
+<SolidColorBrush x:Key="Lijn" Color="#E2E5EE"/>
+<SolidColorBrush x:Key="Dof" Color="#5C6379"/>
+<Style x:Key="Knop" TargetType="Button">
+  <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#1B2137"/>
+  <Setter Property="BorderBrush" Value="#C9CFE6"/><Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="Padding" Value="14,7"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.4"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+<Style x:Key="Primair" TargetType="Button" BasedOn="{StaticResource Knop}">
+  <Setter Property="Background" Value="#1F2D6C"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#1F2D6C"/><Setter Property="FontWeight" Value="SemiBold"/>
+</Style>
+<Style x:Key="Stop" TargetType="Button" BasedOn="{StaticResource Knop}">
+  <Setter Property="Background" Value="#B3261E"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#B3261E"/>
+</Style>
+<Style x:Key="Kaart" TargetType="Border">
+  <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="12"/><Setter Property="BorderBrush" Value="#E2E5EE"/>
+  <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="20,18"/><Setter Property="Margin" Value="0,0,0,16"/>
+  <Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#16204D" BlurRadius="22" ShadowDepth="3" Direction="270" Opacity="0.07"/></Setter.Value></Setter>
+</Style>
+<Style x:Key="KaartTitel" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#1F2D6C"/><Setter Property="Margin" Value="0,0,0,2"/></Style>
+<Style x:Key="Uitleg" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,0,10"/></Style>
+<Style x:Key="Lbl" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="Margin" Value="0,8,0,3"/></Style>
+<Style x:Key="Ico" TargetType="TextBlock"><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+<Style TargetType="TextBox"><Setter Property="Padding" Value="6,5"/><Setter Property="BorderBrush" Value="#C9CFE6"/><Setter Property="FontSize" Value="13"/></Style>
+<Style TargetType="PasswordBox"><Setter Property="Padding" Value="6,5"/><Setter Property="BorderBrush" Value="#C9CFE6"/><Setter Property="FontSize" Value="13"/></Style>
+<Style TargetType="CheckBox"><Setter Property="Margin" Value="0,6,0,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/></Style>
+<Style TargetType="DataGrid">
+  <Setter Property="Background" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="Horizontal"/>
+  <Setter Property="HorizontalGridLinesBrush" Value="#F6F7FA"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="RowHeight" Value="30"/>
+  <Setter Property="CanUserAddRows" Value="False"/><Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="FontSize" Value="13"/>
+  <Setter Property="SelectionMode" Value="Extended"/><Setter Property="RowBackground" Value="White"/><Setter Property="AlternatingRowBackground" Value="#FAFBFD"/>
+</Style>
+<Style TargetType="DataGridColumnHeader">
+  <Setter Property="Background" Value="#EEF0F7"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="12"/>
+  <Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="#E2E5EE"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+</Style>
+<Style TargetType="DataGridCell">
+  <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="10,0"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell">
+    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+  </ControlTemplate></Setter.Value></Setter>
+  <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#D8DEF2"/><Setter Property="Foreground" Value="#1F2D6C"/></Trigger></Style.Triggers>
+</Style>
+<!-- dunne, afgeronde scrollbalken (geen pijltjes); kleur = Foreground (licht op wit, zie de blauwe vensters voor donker) -->
+<Style TargetType="RepeatButton" x:Key="ScrollVlak"><Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType="ScrollBar">
+  <Setter Property="Width" Value="12"/><Setter Property="MinWidth" Value="12"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#C3C9DB"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+    <Border Background="{TemplateBinding Background}" Padding="3,4">
+     <Track x:Name="PART_Track" IsDirectionReversed="True">
+      <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollVlak}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollVlak}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+        <Border x:Name="t" CornerRadius="3" Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Opacity="0.75"/>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Opacity" Value="1"/></Trigger>
+         <Trigger Property="IsDragging" Value="True"><Setter TargetName="t" Property="Opacity" Value="1"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     </Track>
+    </Border>
+  </ControlTemplate></Setter.Value></Setter>
+  <Style.Triggers><Trigger Property="Orientation" Value="Horizontal">
+    <Setter Property="Width" Value="Auto"/><Setter Property="MinWidth" Value="0"/><Setter Property="Height" Value="12"/><Setter Property="MinHeight" Value="12"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+     <Border Background="{TemplateBinding Background}" Padding="4,3">
+      <Track x:Name="PART_Track">
+       <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollVlak}" Command="ScrollBar.PageLeftCommand"/></Track.DecreaseRepeatButton>
+       <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollVlak}" Command="ScrollBar.PageRightCommand"/></Track.IncreaseRepeatButton>
+       <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+        <Border x:Name="t" CornerRadius="3" Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Opacity="0.75"/>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Opacity" Value="1"/></Trigger>
+         <Trigger Property="IsDragging" Value="True"><Setter TargetName="t" Property="Opacity" Value="1"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+      </Track>
+     </Border>
+    </ControlTemplate></Setter.Value></Setter>
+  </Trigger></Style.Triggers>
+</Style>
+'@
+
+$HoofdXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Exact Online-koppeling" Width="1280" Height="820" MinWidth="1050" MinHeight="660" Background="#F6F7FA"
+        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+ <Window.Resources>
+  <!--STIJL-->
+  <Style TargetType="TabControl">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl">
+    <DockPanel>
+     <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E2E5EE" BorderThickness="0,0,0,1" Padding="20,0"><TabPanel IsItemsHost="True"/></Border>
+     <ContentPresenter ContentSource="SelectedContent" Margin="20,16,20,12"/>
+    </DockPanel>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TabItem">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+    <Border x:Name="b" Padding="16,12,16,9" Margin="0,0,6,0" Background="Transparent" BorderThickness="0,0,0,3" BorderBrush="Transparent" Cursor="Hand" TextElement.Foreground="#5C6379" TextElement.FontSize="14">
+     <ContentPresenter ContentSource="Header"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#DCB53F"/><Setter TargetName="b" Property="TextElement.Foreground" Value="#1F2D6C"/><Setter TargetName="b" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="TextElement.Foreground" Value="#1F2D6C"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <DockPanel>
+  <!-- kop -->
+  <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="22,14">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Border CornerRadius="13" Background="#16204D" Padding="12,5" Margin="8,0,0,0">
+      <StackPanel Orientation="Horizontal"><Ellipse x:Name="dotShare" Width="9" Height="9" Fill="#8188A0" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="lblShare" Foreground="#EEF0F7" FontSize="12" Text="GDS-share"/></StackPanel>
+     </Border>
+     <Border CornerRadius="13" Background="#16204D" Padding="12,5" Margin="8,0,0,0">
+      <StackPanel Orientation="Horizontal"><Ellipse x:Name="dotExact" Width="9" Height="9" Fill="#8188A0" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="lblExact" Foreground="#EEF0F7" FontSize="12" Text="Exact Online"/></StackPanel>
+     </Border>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal">
+     <ContentControl x:Name="logoHost" Height="48" Margin="0,0,18,0" VerticalAlignment="Center" Focusable="False"/>
+     <Border Width="1" Height="34" Background="#DCB53F" Opacity="0.6" Margin="0,0,18,0" VerticalAlignment="Center"/>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock Foreground="White" FontSize="20" FontWeight="SemiBold"><Run Text="GDS"/><Run Text="  &#x2192;  " Foreground="#DCB53F"/><Run Text="Exact Online"/></TextBlock>
+      <TextBlock x:Name="lblSub" Foreground="#C9CFE6" FontSize="12" Margin="0,1,0,0"/>
+     </StackPanel>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <Border DockPanel.Dock="Top" Height="3"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#1F2D6C" Offset="0"/><GradientStop Color="#DCB53F" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+  <!-- voet -->
+  <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E2E5EE" BorderThickness="0,1,0,0" Padding="20,6">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="btnUpdate" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,14,0" ToolTip="Controleren op een nieuwe versie">
+      <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate></Button.Template>
+      <TextBlock x:Name="lblVersie" Foreground="#1F2D6C" FontSize="11" TextDecorations="Underline"/>
+     </Button>
+     <TextBlock Text="IT Partner" Foreground="#8188A0" FontSize="11"/>
+    </StackPanel>
+    <TextBlock x:Name="lblVoet" Foreground="#5C6379" FontSize="12" Text="Klaar."/>
+   </DockPanel>
+  </Border>
+
+  <TabControl x:Name="tabs">
+   <!-- ============================================================ VERWERKEN -->
+   <TabItem Header="Verwerken">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="10"/><RowDefinition Height="290" MinHeight="150"/></Grid.RowDefinitions>
+     <Border x:Name="bnrWelkom" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,12">
+      <DockPanel><Button x:Name="btnNaarInst" DockPanel.Dock="Right" Style="{StaticResource Knop}" Content="Naar instellingen" Margin="12,0,0,0"/>
+      <TextBlock x:Name="txtWelkom" TextWrapping="Wrap" Foreground="#6B4E00" VerticalAlignment="Center"/></DockPanel>
+     </Border>
+     <DockPanel Grid.Row="1" Margin="0,0,0,10" LastChildFill="False">
+      <Button x:Name="btnOphalen" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE72C;"/><TextBlock Text="Bestanden ophalen"/></StackPanel></Button>
+      <Button x:Name="btnAlles" Style="{StaticResource Knop}" Content="Alles aanvinken"/>
+      <Button x:Name="btnNiets" Style="{StaticResource Knop}" Content="Niets"/>
+      <Button x:Name="btnBekijk" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
+      <Button x:Name="btnUpload" DockPanel.Dock="Right" Style="{StaticResource Primair}" Margin="0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE898;"/><TextBlock Text="Naar Exact sturen"/></StackPanel></Button>
+      <Button x:Name="btnProef" DockPanel.Dock="Right" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9D9;"/><TextBlock Text="Proef (niets wijzigen)"/></StackPanel></Button>
+      <Button x:Name="btnStop" DockPanel.Dock="Right" Style="{StaticResource Stop}" Visibility="Collapsed"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE71A;"/><TextBlock Text="Stoppen"/></StackPanel></Button>
+      <TextBlock x:Name="lblTeller" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#5C6379"/>
+     </DockPanel>
+     <Border Grid.Row="2" Style="{StaticResource Kaart}" Padding="0" Margin="0">
+      <Grid>
+       <DataGrid x:Name="dgBestanden" AutoGenerateColumns="False" IsReadOnly="True">
+        <DataGrid.Columns>
+         <DataGridTemplateColumn Header="" Width="42"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+          <CheckBox IsChecked="{Binding Kies, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Kiesbaar}" HorizontalAlignment="Center" Margin="0"/>
+         </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+         <DataGridTemplateColumn Header="Soort" Width="70" SortMemberPath="Soort"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+          <Border Background="{Binding SoortKleur}" CornerRadius="3" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="{Binding Soort}" Foreground="White" FontSize="11" FontWeight="Bold"/></Border>
+         </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+         <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer}" Width="80"/>
+         <DataGridTextColumn Header="Administratie" Binding="{Binding Administratie}" Width="200"/>
+         <DataGridTextColumn Header="Bestand" Binding="{Binding Bestand}" Width="*"/>
+         <DataGridTextColumn Header="Datum" Binding="{Binding Datum}" Width="130"/>
+         <DataGridTextColumn Header="Inhoud" Binding="{Binding Aantal}" Width="120"/>
+         <DataGridTextColumn Header="kB" Binding="{Binding Kb}" Width="60"/>
+         <DataGridTemplateColumn Header="Status" Width="230" SortMemberPath="Status"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+          <TextBlock Text="{Binding Status}" Foreground="{Binding StatusKleur}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+         </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+        </DataGrid.Columns>
+       </DataGrid>
+       <TextBlock x:Name="lblLeeg" Text="Klik op 'Bestanden ophalen' om de ACC- en MUT-bestanden op de GDS-share te bekijken." Foreground="#8188A0" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+     </Border>
+     <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
+     <Grid Grid.Row="4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="6*"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="VERLOOP" Foreground="#C9CFE6" FontSize="11" FontWeight="SemiBold" Margin="14,10,0,4"/>
+        <TextBox x:Name="txtLog" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,10,10"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
+       </DockPanel>
+      </Border>
+      <Border Grid.Column="2" Style="{StaticResource Kaart}" Margin="0" Padding="0">
+       <DockPanel>
+        <Border x:Name="bnrResultaat" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
+         <TextBlock x:Name="txtResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier na een proef of een verwerking."/>
+        </Border>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="12,8,12,10">
+         <Button x:Name="btnMail" Style="{StaticResource Knop}" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE715;"/><TextBlock Text="Mailen"/></StackPanel></Button>
+         <Button x:Name="btnProefBekijk" Style="{StaticResource Knop}" Content="Proefboekingen bekijken" IsEnabled="False"/>
+         <Button x:Name="btnLogOpen" Style="{StaticResource Knop}" Content="Volledige log" IsEnabled="False"/>
+         <Button x:Name="btnKopieer" Style="{StaticResource Knop}" IsEnabled="False" ToolTip="Resultaat en fouten kopiëren, om te plakken in een mail of ticket"><StackPanel Orientation="Horizontal"><TextBlock x:Name="icoKopieer" Style="{StaticResource Ico}" Text="&#xE8C8;"/><TextBlock x:Name="lblKopieer" Text="Kopiëren"/></StackPanel></Button>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+         <ItemsControl x:Name="lstFouten" Margin="12,10,12,0">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Border BorderBrush="#B3261E" BorderThickness="4,0,0,0" Background="#FDECEB" CornerRadius="3" Padding="12,8" Margin="0,0,0,8">
+            <StackPanel>
+             <TextBlock Text="{Binding Kop}" FontWeight="SemiBold" Foreground="#1B2137" TextWrapping="Wrap"/>
+             <TextBlock Text="{Binding Bestand}" Foreground="#5C6379" FontSize="11" Margin="0,1,0,4"/>
+             <TextBlock Text="{Binding Melding}" Foreground="#8C1D17" TextWrapping="Wrap" FontSize="12"/>
+             <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Foreground="#1B2137"><Run Text="Wat te doen: " FontWeight="SemiBold"/><Run Text="{Binding Uitleg, Mode=OneWay}"/></TextBlock>
+            </StackPanel>
+           </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </ScrollViewer>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </Grid>
+   </TabItem>
+
+   <!-- ============================================================ INSTELLINGEN -->
+   <TabItem Header="Instellingen">
+    <DockPanel>
+     <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
+      <DockPanel LastChildFill="False">
+       <Button x:Name="btnBewaar" DockPanel.Dock="Right" Style="{StaticResource Primair}" Margin="0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="Instellingen opslaan"/></StackPanel></Button>
+       <TextBlock x:Name="lblBewaard" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#17683F" Margin="0,0,14,0"/>
+      </DockPanel>
+     </Border>
+     <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <Grid Margin="0,0,6,0">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <StackPanel>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="1. GDS-share (Volvo)"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Waar Volvo de ACC- (klanten) en MUT-bestanden (boekingen) klaarzet. Het wachtwoord wordt versleuteld bewaard voor deze Windows-gebruiker."/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Share (hier wordt op aangemeld)"/><TextBox x:Name="txtShare"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Map met de ACC/MUT-bestanden"/><TextBox x:Name="txtEolMap"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Gebruiker voor de share (bv. GDSBE\gebruiker)"/><TextBox x:Name="txtShareGebr"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Wachtwoord"/><PasswordBox x:Name="pwdShare"/>
+          <TextBlock x:Name="lblShareKluis" Style="{StaticResource Uitleg}" Margin="0,4,0,8"/>
+          <StackPanel Orientation="Horizontal"><Button x:Name="btnShareTest" Style="{StaticResource Knop}" Content="Opslaan en verbinding testen"/></StackPanel>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="2. Exact Online-app"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Uit het Exact App Center (apps.exactonline.com), bij de app van deze klant. De Redirect URI moet letter voor letter gelijk zijn aan die in het App Center."/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Exact-omgeving"/><TextBox x:Name="txtEolUrl"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Client ID"/><TextBox x:Name="txtClientId"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Client secret"/><PasswordBox x:Name="pwdSecret"/>
+          <TextBlock x:Name="lblSecret" Style="{StaticResource Uitleg}" Margin="0,4,0,0"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Redirect URI"/><TextBox x:Name="txtRedirect"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="3. Aanmelden bij Exact"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Eenmalig (en opnieuw als de koppeling 30 dagen niet gebruikt werd). Meld aan met een Exact-gebruiker die toegang heeft tot alle administraties hieronder."/>
+          <Border Background="#EEF0F7" CornerRadius="4" Padding="12,9" Margin="0,0,0,10"><TextBlock x:Name="lblExactStatus" TextWrapping="Wrap" Foreground="#1B2137"/></Border>
+          <StackPanel Orientation="Horizontal"><Button x:Name="btnAanmelden" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE8A7;"/><TextBlock Text="a. Aanmeldpagina van Exact openen"/></StackPanel></Button></StackPanel>
+          <TextBlock Style="{StaticResource Lbl}" Text="b. Na het aanmelden komt de browser op de Volvo-site. Plak hier de volledige adresregel (met ?code=...)"/>
+          <TextBox x:Name="txtCode"/>
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><Button x:Name="btnKoppel" Style="{StaticResource Primair}" Content="c. Koppelen"/></StackPanel>
+         </StackPanel>
+        </Border>
+       </StackPanel>
+       <StackPanel Grid.Column="2">
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="4. Dealers en Exact-administraties"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Elk dealernummer in de bestandsnaam (ACC_000188_...) wordt in zijn eigen Exact-administratie geboekt. Haal de lijst op na het aanmelden, selecteer een dealer en dubbelklik op een administratie."/>
+          <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="170">
+           <DataGrid x:Name="dgDealers" AutoGenerateColumns="False" SelectionMode="Single">
+            <DataGrid.Columns>
+             <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer, UpdateSourceTrigger=PropertyChanged}" Width="90"/>
+             <DataGridTextColumn Header="Administratie" Binding="{Binding Administratie, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+             <DataGridTextColumn Header="Naam" Binding="{Binding Naam}" Width="*" IsReadOnly="True"/>
+            </DataGrid.Columns>
+           </DataGrid>
+          </Border>
+          <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+           <Button x:Name="btnDealerPlus" Style="{StaticResource Knop}" Content="+ Dealer"/>
+           <Button x:Name="btnDealerMin" Style="{StaticResource Knop}" Content="Verwijderen"/>
+           <Button x:Name="btnAdmins" Style="{StaticResource Knop}" Content="Administraties ophalen uit Exact"/>
+          </StackPanel>
+          <TextBlock Style="{StaticResource Lbl}" Text="Administraties waartoe de Exact-gebruiker toegang heeft (dubbelklik = koppelen aan de geselecteerde dealer)"/>
+          <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="130"><ListBox x:Name="lstAdmins" BorderThickness="0" FontSize="13"/></Border>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="5. Btw"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Btw-code in Exact voor regels zonder btw in de GDS-bestanden (bv. afronding). Leeg = de eerste code van het type 'geen btw'."/>
+          <TextBox x:Name="txtGeenBtw" Width="120" HorizontalAlignment="Left"/>
+          <TextBlock x:Name="lblGeenBtw" Style="{StaticResource Uitleg}" Margin="0,4,0,0"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="6. Meldingen per mail (Outlook)"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Na een verwerking via dit programma. Verstuurd met het (klassieke) Outlook van de aangemelde Windows-gebruiker. Het nieuwe Outlook ondersteunt dit niet."/>
+          <CheckBox x:Name="chkMailFout" Content="Mail sturen als er fouten zijn"/>
+          <CheckBox x:Name="chkMailOk" Content="Ook mailen als alles gelukt is"/>
+          <CheckBox x:Name="chkMailToon" Content="Mail eerst tonen in Outlook (niet automatisch versturen)"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Aan (boekhouding/eindgebruikers, meerdere adressen met ; ertussen)"/><TextBox x:Name="txtMailAan"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Kopie aan (IT Partner)"/><TextBox x:Name="txtMailCc"/>
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><Button x:Name="btnTestmail" Style="{StaticResource Knop}" Content="Testmail"/></StackPanel>
+         </StackPanel>
+        </Border>
+       </StackPanel>
+      </Grid>
+     </ScrollViewer>
+    </DockPanel>
+   </TabItem>
+
+   <!-- ============================================================ LOGBOEK -->
+   <TabItem Header="Logboek">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Style="{StaticResource Kaart}" Padding="0" Margin="0">
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="10">
+        <Button x:Name="btnLogsVernieuw" Style="{StaticResource Knop}" Content="Vernieuwen"/>
+        <Button x:Name="btnLogsMap" Style="{StaticResource Knop}" Content="Map openen"/>
+        <Button x:Name="btnRegister" Style="{StaticResource Knop}" Content="Register" ToolTip="archief\eol_geboekt.csv: alles wat al naar Exact ging"/>
+       </StackPanel>
+       <ListBox x:Name="lstLogs" BorderThickness="0" FontSize="13" Margin="4"/>
+      </DockPanel>
+     </Border>
+     <Border Grid.Column="2" Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
+      <TextBox x:Name="txtLogInhoud" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="12"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
+     </Border>
+    </Grid>
+   </TabItem>
+  </TabControl>
+ </DockPanel>
+</Window>
+'@
+
+$DetailXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1180" Height="720" Background="#F6F7FA" FontFamily="Segoe UI" WindowStartupLocation="CenterOwner" UseLayoutRounding="True">
+ <Window.Resources><!--STIJL--></Window.Resources>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="20,12">
+   <StackPanel><TextBlock x:Name="t1" Foreground="White" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="t2" Foreground="#C9CFE6" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+  </Border>
+  <Border DockPanel.Dock="Top" Height="3" Background="#1F2D6C"/>
+  <Grid Margin="16">
+   <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition x:Name="rTussen" Height="10"/><RowDefinition x:Name="rOnder" Height="*"/></Grid.RowDefinitions>
+   <Border Style="{StaticResource Kaart}" Padding="0" Margin="0"><DataGrid x:Name="g1" AutoGenerateColumns="True" IsReadOnly="True" SelectionMode="Single"/></Border>
+   <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
+   <Border Grid.Row="2" x:Name="onder" Style="{StaticResource Kaart}" Padding="0" Margin="0">
+    <Grid>
+     <DataGrid x:Name="g2" AutoGenerateColumns="True" IsReadOnly="True"/>
+     <TextBox x:Name="tx" Visibility="Collapsed" FontFamily="Consolas" FontSize="12" IsReadOnly="True" BorderThickness="0" Padding="10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+    </Grid>
+   </Border>
+  </Grid>
+ </DockPanel>
+</Window>
+'@
+
+function New-Venster([string]$xaml) { [Windows.Markup.XamlReader]::Parse($xaml.Replace('<!--STIJL-->', $Stijl)) }
+$W = New-Venster $HoofdXaml
+$C = @{}
+foreach ($n in ([regex]::Matches($HoofdXaml, 'x:Name="(\w+)"') | ForEach-Object { $_.Groups[1].Value })) { $C[$n] = $W.FindName($n) }
+$ico = Join-Path $Scripts 'eol.ico'
+if (Test-Path $ico) { try { $W.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) } catch {} }
+# Logo: als vector (scherp op elke grootte); de PNG enkel als reserve
+$logoXaml = Join-Path $Scripts 'itpartner_logo.xaml'; $logoPng = Join-Path $Scripts 'itpartner_logo.png'
+try {
+  if (Test-Path $logoXaml) { $W.FindName('logoHost').Content = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText($logoXaml)) }
+  elseif (Test-Path $logoPng) {
+    $bi = New-Object Windows.Media.Imaging.BitmapImage; $bi.BeginInit(); $bi.CacheOption = 'OnLoad'; $bi.DecodePixelHeight = 96; $bi.UriSource = New-Object Uri $logoPng; $bi.EndInit()
+    $img = New-Object Windows.Controls.Image; $img.Source = $bi; [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality'); $W.FindName('logoHost').Content = $img
+  }
+} catch {}
+$W.Title = "Exact Online-koppeling - $Klant"
+
+# ================================================================= hulpfuncties
+$Kwast = New-Object Windows.Media.BrushConverter
+function Get-Kwast([string]$k) { $Kwast.ConvertFromString($k) }
+$Groen = '#17683F'; $Rood = '#B3261E'; $Oranje = '#A33F06'; $Grijs = '#8188A0'; $Blauw = '#1F2D6C'
+# Eigen dialoogvenster in de stijl van het programma (in plaats van de grijze Windows-melding).
+#   -Kop: vette eerste regel; -Tekst: uitleg; -Lijst: rijen @(@('14055','Naam'), ...) in een kader; -Voetnoot: kleine tekst onderaan
+#   -Soort: Information | Question | Warning | Error | Update; -Ja/-Nee: knopteksten (geen -Nee = enkel OK). Geeft $true bij -Ja.
+$DialoogXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="540" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        FontFamily="Segoe UI" ShowInTaskbar="False" UseLayoutRounding="True">
+ <Window.Resources><!--STIJL--></Window.Resources>
+ <Border Margin="16" Background="White" CornerRadius="10" BorderBrush="#D5DAEA" BorderThickness="1">
+  <Border.Effect><DropShadowEffect Color="#16204D" BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.22"/></Border.Effect>
+  <DockPanel>
+   <Border x:Name="kop" DockPanel.Dock="Top" Background="#1F2D6C" CornerRadius="9,9,0,0" Padding="20,12">
+    <DockPanel>
+     <TextBlock x:Name="ico" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#DCB53F" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     <TextBlock x:Name="titel" Foreground="White" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+   </Border>
+   <Border x:Name="streep" DockPanel.Dock="Top" Height="3"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#1F2D6C" Offset="0"/><GradientStop Color="#DCB53F" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+   <Border DockPanel.Dock="Bottom" Background="#F6F7FA" CornerRadius="0,0,9,9" BorderBrush="#E2E5EE" BorderThickness="0,1,0,0" Padding="20,12">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+     <Button x:Name="nee" Style="{StaticResource Knop}" IsCancel="True" MinWidth="96"/>
+     <Button x:Name="ja" Style="{StaticResource Primair}" Margin="0" MinWidth="110"/>
+    </StackPanel>
+   </Border>
+   <StackPanel Margin="24,20,24,18">
+    <TextBlock x:Name="hoofd" FontSize="16" FontWeight="SemiBold" Foreground="#1B2137" TextWrapping="Wrap" Margin="0,0,0,8"/>
+    <TextBlock x:Name="tekst" FontSize="13" Foreground="#3A4160" TextWrapping="Wrap" LineHeight="19"/>
+    <Border x:Name="lijstKader" Background="#F6F7FA" BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="6" Padding="14,8" Margin="0,12,0,0" Visibility="Collapsed">
+     <ItemsControl x:Name="lijst"/>
+    </Border>
+    <TextBlock x:Name="voet" FontSize="12" Foreground="#5C6379" TextWrapping="Wrap" Margin="0,14,0,0" LineHeight="17" Visibility="Collapsed"/>
+   </StackPanel>
+  </DockPanel>
+ </Border>
+</Window>
+'@
+function Show-Dialoog {
+  param([string]$Titel = 'Exact Online-koppeling', [string]$Kop, [string]$Tekst, $Lijst, [string]$Voetnoot,
+        [string]$Soort = 'Information', [string]$Ja = 'OK', [string]$Nee, [switch]$GeenStandaard)
+  $d = New-Venster $DialoogXaml
+  $g = @{}; foreach ($n in 'kop', 'ico', 'titel', 'hoofd', 'tekst', 'lijstKader', 'lijst', 'voet', 'ja', 'nee', 'streep') { $g[$n] = $d.FindName($n) }
+  $stijl = @{ Information = @('#1F2D6C', [char]0xE946); Question = @('#1F2D6C', [char]0xE9CE); Warning = @('#8A4B08', [char]0xE7BA)
+              Error = @('#9B1F18', [char]0xEA39); Update = @('#1F2D6C', [char]0xE896); Upload = @('#1F2D6C', [char]0xE898) }[$Soort]
+  if (-not $stijl) { $stijl = @('#1F2D6C', [char]0xE946) }
+  $g.kop.Background = Get-Kwast $stijl[0]; $g.ico.Text = "$($stijl[1])"; $g.titel.Text = $Titel
+  if ($Kop) { $g.hoofd.Text = $Kop } else { $g.hoofd.Visibility = 'Collapsed' }
+  if ($Tekst) { $g.tekst.Text = $Tekst } else { $g.tekst.Visibility = 'Collapsed' }
+  if ($Lijst) {
+    $g.lijstKader.Visibility = 'Visible'
+    foreach ($r in @($Lijst)) {
+      $rij = New-Object Windows.Controls.DockPanel; $rij.Margin = '0,3,0,3'
+      $a = New-Object Windows.Controls.TextBlock; $a.Text = "$(@($r)[0])"; $a.Width = 70; $a.FontWeight = 'SemiBold'; $a.Foreground = Get-Kwast '#1F2D6C'; $a.FontSize = 13
+      $b = New-Object Windows.Controls.TextBlock; $b.Text = "$(@($r)[1])"; $b.Foreground = Get-Kwast '#1B2137'; $b.FontSize = 13; $b.TextTrimming = 'CharacterEllipsis'
+      [void]$rij.Children.Add($a); [void]$rij.Children.Add($b); [void]$g.lijst.Items.Add($rij)
+    }
+  }
+  if ($Voetnoot) { $g.voet.Text = $Voetnoot; $g.voet.Visibility = 'Visible' }
+  $g.ja.Content = $Ja
+  if ($Nee) { $g.nee.Content = $Nee } else { $g.nee.Visibility = 'Collapsed'; $g.ja.IsCancel = $true }
+  if (-not $GeenStandaard) { $g.ja.IsDefault = $true }
+  if ($Soort -in 'Warning', 'Error') { $g.streep.Visibility = 'Collapsed' }
+  if ($Soort -eq 'Error') { $g.ja.Background = Get-Kwast '#9B1F18'; $g.ja.BorderBrush = Get-Kwast '#9B1F18' }
+  $script:DlgAntwoord = $false
+  $g.ja.Add_Click({ $script:DlgAntwoord = $true; $d.Close() }.GetNewClosure())
+  $g.nee.Add_Click({ $d.Close() }.GetNewClosure())
+  $g.kop.Add_MouseLeftButtonDown({ try { $d.DragMove() } catch {} }.GetNewClosure())
+  if ($W -and $W.IsLoaded) { $d.Owner = $W; $d.WindowStartupLocation = 'CenterOwner' } else { $d.WindowStartupLocation = 'CenterScreen'; $d.Topmost = $true }
+  $d.Add_ContentRendered({ if ($Nee -and $GeenStandaard) { [void]$g.nee.Focus() } else { [void]$g.ja.Focus() } }.GetNewClosure())
+  if ($script:DlgSchermafdruk) {   # testmodus: dialoog als PNG bewaren in plaats van tonen
+    $d.Owner = $null; $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.ShowActivated = $false; $d.Show(); $d.UpdateLayout()
+    $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+    $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $script:DlgNr++; $fs = [IO.File]::Create(($script:DlgSchermafdruk -f $script:DlgNr)); $enc.Save($fs); $fs.Close(); $d.Close(); return $true
+  }
+  [void]$d.ShowDialog()
+  $script:DlgAntwoord
+}
+function Show-Melding([string]$tekst, [string]$titel = 'Exact Online-koppeling', [string]$soort = 'Information') {
+  # eerste alinea = kop, de rest = uitleg
+  $delen = $tekst -split "`r?`n`r?`n", 2
+  if ($delen.Count -eq 2 -and $delen[0].Length -le 120) { [void](Show-Dialoog -Titel $titel -Kop $delen[0] -Tekst $delen[1] -Soort $soort) }
+  else { [void](Show-Dialoog -Titel $titel -Tekst $tekst -Soort $soort) }
+}
+function Confirm-Vraag([string]$tekst, [string]$titel = 'Bevestigen') {
+  $delen = $tekst -split "`r?`n`r?`n", 2
+  if ($delen.Count -eq 2 -and $delen[0].Length -le 160) { Show-Dialoog -Titel $titel -Kop $delen[0] -Tekst $delen[1] -Soort Question -Ja 'Ja' -Nee 'Nee' }
+  else { Show-Dialoog -Titel $titel -Tekst $tekst -Soort Question -Ja 'Ja' -Nee 'Nee' }
+}
+function Invoke-Veilig([scriptblock]$sb) { try { & $sb } catch { Show-Melding "Er liep iets mis:`n`n$($_.Exception.Message)" 'Fout' 'Error' } }
+function Set-Voet([string]$t) { $C.lblVoet.Text = $t }
+function Add-Log([string]$t) { $C.txtLog.AppendText($t); $C.txtLog.ScrollToEnd() }
+function Format-Datum($d) { if ($d) { try { ([datetime]$d).ToString('dd-MM-yyyy HH:mm') } catch { "$d" } } else { '' } }
+
+function Get-ExactKluis { if (Test-Path $Kluis) { try { Import-Clixml $Kluis } catch { $null } } else { $null } }
+function Update-Status {
+  $cfg = $script:Cfg
+  # share
+  if (-not $cfg.PbidatGebruiker) {
+    $C.dotShare.Fill = Get-Kwast $(if ($script:ShareOk -eq $false) { $Rood } elseif ($script:ShareOk) { $Groen } else { $Grijs })
+    $C.lblShare.Text = 'GDS-map (zonder aparte gebruiker)'; $C.lblShareKluis.Text = 'Geen gebruiker ingevuld: de map wordt gelezen met de rechten van de Windows-gebruiker.'
+  }
+  elseif (Test-Path $ShareKluis) {
+    $u = ''; try { $u = (Import-Clixml $ShareKluis).UserName } catch {}
+    if ($script:ShareOk -eq $true) { $C.dotShare.Fill = Get-Kwast $Groen; $C.lblShare.Text = 'GDS-share verbonden' }
+    elseif ($script:ShareOk -eq $false) { $C.dotShare.Fill = Get-Kwast $Rood; $C.lblShare.Text = 'GDS-share: fout' }
+    else { $C.dotShare.Fill = Get-Kwast $Grijs; $C.lblShare.Text = 'GDS-share ingesteld' }
+    $C.lblShareKluis.Text = "Wachtwoord bewaard voor $u (Windows-gebruiker $env:USERNAME). Leeg laten = niet wijzigen."
+  } else {
+    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: geen wachtwoord'
+    $C.lblShareKluis.Text = "Nog geen wachtwoord bewaard voor Windows-gebruiker $env:USERNAME."
+  }
+  # exact
+  $k = Get-ExactKluis
+  $C.lblSecret.Text = if ($k -and $k.ClientSecret) { 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { 'Nog geen secret bewaard.' }
+  if ($k -and $k.RefreshToken) {
+    $verniewd = $null; try { $verniewd = [datetime]$k.Vernieuwd } catch {}
+    $wie = if ($cfg.GuiExactGebruiker) { " als $($cfg.GuiExactGebruiker)" } else { '' }
+    if ($verniewd -and $verniewd -lt (Get-Date).AddDays(-30)) {
+      $C.dotExact.Fill = Get-Kwast $Rood; $C.lblExact.Text = 'Exact: opnieuw aanmelden'
+      $C.lblExactStatus.Text = "De koppeling is verlopen (laatst gebruikt $(Format-Datum $verniewd)). Meld opnieuw aan (a, b, c)."
+    } else {
+      $C.dotExact.Fill = Get-Kwast $Groen; $C.lblExact.Text = 'Exact gekoppeld'
+      $C.lblExactStatus.Text = "Gekoppeld$wie sinds $(Format-Datum $k.Ingesteld). Laatst vernieuwd $(Format-Datum $verniewd); de koppeling blijft geldig zolang ze minstens om de 30 dagen gebruikt wordt."
+    }
+  } else {
+    $C.dotExact.Fill = Get-Kwast $Oranje; $C.lblExact.Text = 'Exact: niet gekoppeld'
+    $C.lblExactStatus.Text = 'Nog niet gekoppeld. Vul eerst de Exact-app in (2), dan a, b en c.'
+  }
+  $n = @(Get-DealerParen).Count
+  $C.lblSub.Text = "$Klant  ·  $n dealer$(if ($n -ne 1) { 's' })  ·  $env:COMPUTERNAME"
+  # welkom
+  $ontbreekt = @()
+  if (-not $cfg.EolClientId) { $ontbreekt += 'de Exact-app' }
+  if (-not ($k -and $k.RefreshToken)) { $ontbreekt += 'de aanmelding bij Exact' }
+  if ($cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { $ontbreekt += 'het share-wachtwoord' }
+  if (-not $n) { $ontbreekt += 'de dealers en administraties' }
+  if ($ontbreekt.Count) { $C.bnrWelkom.Visibility = 'Visible'; $C.txtWelkom.Text = "Nog in te stellen: $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." }
+  else { $C.bnrWelkom.Visibility = 'Collapsed' }
+}
+
+function Get-DealerParen {
+  $cfg = $script:Cfg
+  if ($cfg.EolDealers -is [hashtable] -and $cfg.EolDealers.Count) { foreach ($d in ($cfg.EolDealers.Keys | Sort-Object)) { [pscustomobject]@{ Dealer = "$d"; Divisie = "$($cfg.EolDealers[$d])" } } }
+  elseif ($cfg.EolDivisie) { [pscustomobject]@{ Dealer = $(if ($cfg.EolDealer) { "$($cfg.EolDealer)" } else { '*' }); Divisie = "$($cfg.EolDivisie)" } }
+}
+function Get-AdminNaam([string]$code) { $n = $script:Cfg.GuiAdminNamen; if ($n -is [hashtable] -and $n.ContainsKey($code)) { $n[$code] } else { '' } }
+
+# ================================================================= instellingen <-> scherm
+$script:Dealers = New-Object 'Collections.ObjectModel.ObservableCollection[EolDealerRij]'
+function Show-Instellingen {
+  $cfg = $script:Cfg
+  $C.txtShare.Text = "$($cfg.PbidatMap)"
+  $C.txtEolMap.Text = if ($cfg.EolMap) { "$($cfg.EolMap)" } elseif ($cfg.PbidatMap) { Join-Path $cfg.PbidatMap 'EOL' } else { '' }
+  $C.txtShareGebr.Text = "$($cfg.PbidatGebruiker)"
+  $C.txtEolUrl.Text = if ($cfg.EolUrl) { "$($cfg.EolUrl)" } else { 'https://start.exactonline.be' }
+  $C.txtClientId.Text = "$($cfg.EolClientId)"
+  $C.txtRedirect.Text = if ($cfg.EolRedirectUri) { "$($cfg.EolRedirectUri)" } else { 'https://www.volvocars.com/be' }
+  if ($cfg.EolGeenBtwCode -is [hashtable]) {
+    $C.txtGeenBtw.Text = ''; $C.txtGeenBtw.IsEnabled = $false
+    $C.lblGeenBtw.Text = "Per dealer ingesteld in klant.psd1: $(($cfg.EolGeenBtwCode.GetEnumerator() | ForEach-Object { "$($_.Name)='$($_.Value)'" }) -join ', ')"
+  } else { $C.txtGeenBtw.Text = "$($cfg.EolGeenBtwCode)"; $C.lblGeenBtw.Text = '' }
+  $C.chkMailFout.IsChecked = [bool]$cfg.GuiMailFout
+  $C.chkMailOk.IsChecked = [bool]$cfg.GuiMailOk
+  $C.chkMailToon.IsChecked = if ($null -eq $cfg.GuiMailToon) { $true } else { [bool]$cfg.GuiMailToon }
+  $C.txtMailAan.Text = "$($cfg.GuiMailAan)"
+  $C.txtMailCc.Text = if ($null -ne $cfg.GuiMailCc) { "$($cfg.GuiMailCc)" } else { 'support@itpartner.be' }
+  $script:Dealers.Clear()
+  foreach ($p in @(Get-DealerParen)) { $r = New-Object EolDealerRij; $r.Dealer = $p.Dealer; $r.Administratie = $p.Divisie; $r.Naam = Get-AdminNaam $p.Divisie; $script:Dealers.Add($r) }
+  $C.dgDealers.ItemsSource = $script:Dealers
+}
+function Save-Instellingen([switch]$Stil) {
+  $C.dgDealers.CommitEdit(); $C.dgDealers.CommitEdit()
+  $h = @{}
+  if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in $o.Keys) { $h[$k] = $o[$k] } }
+  $share = $C.txtShare.Text.Trim().TrimEnd('\'); $map = $C.txtEolMap.Text.Trim().TrimEnd('\')
+  $h.PbidatMap = $share; $h.EolMap = $map; $h.PbidatGebruiker = $C.txtShareGebr.Text.Trim()
+  # wat na het aanmelden nagekeken wordt: de map zelf (relatief t.o.v. de share)
+  if ($share -and $map -and $map.StartsWith("$share\", [StringComparison]::OrdinalIgnoreCase)) { $h.ShareControle = $map.Substring($share.Length + 1) }
+  elseif ($share -and $map -eq $share) { $h.ShareControle = '' }
+  $h.EolUrl = $C.txtEolUrl.Text.Trim().TrimEnd('/'); $h.EolClientId = $C.txtClientId.Text.Trim(); $h.EolRedirectUri = $C.txtRedirect.Text.Trim()
+  if ($C.txtGeenBtw.IsEnabled) { $h.EolGeenBtwCode = $C.txtGeenBtw.Text.Trim() }
+  $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() })
+  foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw "Dealer $($p.Dealer): administratie '$($p.Administratie)' is geen nummer." } }
+  if ($paren.Count -eq 1) { $h.EolDealers = @{}; $h.EolDealer = "$($paren[0].Dealer)".Trim(); $h.EolDivisie = [int]"$($paren[0].Administratie)".Trim() }
+  else { $d = @{}; foreach ($p in $paren) { $d["$($p.Dealer)".Trim()] = [int]"$($p.Administratie)".Trim() }; $h.EolDealers = $d; $h.EolDealer = ''; $h.EolDivisie = 0 }
+  $h.GuiMailFout = [bool]$C.chkMailFout.IsChecked; $h.GuiMailOk = [bool]$C.chkMailOk.IsChecked; $h.GuiMailToon = [bool]$C.chkMailToon.IsChecked
+  $h.GuiMailAan = $C.txtMailAan.Text.Trim(); $h.GuiMailCc = $C.txtMailCc.Text.Trim()
+  if (-not $h.ContainsKey('GuiAdminNamen')) { $h.GuiAdminNamen = @{} }
+  Save-InstellingenBestand $h
+  # geheimen (enkel als er iets ingevuld is)
+  if ($C.pwdSecret.SecurePassword.Length) {
+    $k = Get-ExactKluis
+    if (-not $k) { $k = [pscustomobject]@{ ClientSecret = $null; RefreshToken = $null; AccessToken = $null; Verloopt = 0; Vernieuwd = ''; Ingesteld = ''; Door = "$env:USERDOMAIN\$env:USERNAME" } }
+    $k.ClientSecret = $C.pwdSecret.SecurePassword.Copy()
+    New-Item -ItemType Directory -Force (Split-Path $Kluis) | Out-Null; $k | Export-Clixml $Kluis
+    $C.pwdSecret.Clear()
+  }
+  if ($C.pwdShare.SecurePassword.Length) {
+    if (-not $h.PbidatGebruiker) { throw 'Vul de gebruiker voor de share in.' }
+    New-Item -ItemType Directory -Force (Split-Path $ShareKluis) | Out-Null
+    (New-Object Management.Automation.PSCredential($h.PbidatGebruiker, $C.pwdShare.SecurePassword.Copy())) | Export-Clixml $ShareKluis
+    $C.pwdShare.Clear(); $script:ShareOk = $null
+  }
+  Update-Status
+  if (-not $Stil) { $C.lblBewaard.Text = "Opgeslagen om $((Get-Date).ToString('HH:mm:ss'))" }
+}
+
+# ================================================================= eol_koppeling.ps1 op de achtergrond
+$script:Proc = $null
+$script:Timer = New-Object Windows.Threading.DispatcherTimer
+$script:Timer.Interval = [TimeSpan]::FromMilliseconds(300)
+function Read-Nieuw {
+  $uit = ''
+  try {
+    $fs = New-Object IO.FileStream($script:UitBestand, 'Open', 'Read', 'ReadWrite')
+    try {
+      if ($fs.Length -gt $script:Gelezen) {
+        $null = $fs.Seek($script:Gelezen, 'Begin'); $buf = New-Object byte[] ($fs.Length - $script:Gelezen)
+        $n = $fs.Read($buf, 0, $buf.Length); $script:Gelezen += $n
+        $uit = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
+      }
+    } finally { $fs.Close() }
+  } catch {}
+  $uit
+}
+function Push-Tekst([string]$t, [switch]$Einde) {
+  if ($t) { [void]$script:Buffer.Append($t); $script:Rest += $t }
+  $regels = $script:Rest -split "`r?`n"
+  $script:Rest = if ($Einde) { '' } else { $regels[-1] }
+  $af = if ($Einde) { $regels } else { $regels[0..($regels.Count - 2)] }
+  if ($regels.Count -le 1 -and -not $Einde) { return }
+  $toon = @($af | Where-Object { $_ -notmatch '^##JSON##' -and $_ -notmatch '^\*{10}|^Transcript|^Windows PowerShell transcript' })
+  if ($toon.Count) { Add-Log (($toon -join "`r`n") + "`r`n") }
+}
+$script:Timer.Add_Tick({
+  try {
+    Push-Tekst (Read-Nieuw)
+    if ($script:Proc -and $script:Proc.HasExited) {
+      $script:Timer.Stop(); Start-Sleep -Milliseconds 150
+      Push-Tekst (Read-Nieuw) -Einde
+      $err = ''; if (Test-Path $script:ErrBestand) { $err = (Get-Content $script:ErrBestand -Raw -Encoding UTF8) }
+      if ($err) { $err = ($err -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^\s*(\+|At line|At .*\.ps1|CategoryInfo|FullyQualifiedErrorId|~)' }) -join "`r`n" }
+      if ($err) { Add-Log "$err`r`n" }
+      $code = $script:Proc.ExitCode; $script:Proc = $null
+      Set-Bezig $false
+      $json = @(($script:Buffer.ToString() -split "`r?`n") | Where-Object { $_ -match '^##JSON##' } | ForEach-Object { $_.Substring(8) | ConvertFrom-Json })
+      $klaar = $script:Klaar
+      & $klaar $json $code $err
+    }
+  } catch { $script:Timer.Stop(); Set-Bezig $false; Show-Melding "Fout bij het opvolgen: $($_.Exception.Message)" 'Fout' 'Error' }
+})
+function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg) {
+  if ($script:Proc) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.'; return }
+  $script:UitBestand = Join-Path $env:TEMP "eol_gui_$PID.out"; $script:ErrBestand = Join-Path $env:TEMP "eol_gui_$PID.err"
+  Remove-Item $script:UitBestand, $script:ErrBestand -Force -ErrorAction SilentlyContinue
+  $script:Gelezen = 0; $script:Rest = ''; $script:Buffer = New-Object Text.StringBuilder; $script:Klaar = $klaar
+  if ($LogLeeg) { $C.txtLog.Clear() }
+  Add-Log "---- $((Get-Date).ToString('HH:mm:ss'))  $wat`r`n"
+  $a = "-NoProfile -ExecutionPolicy Bypass -File `"$Koppeling`" $argumenten"
+  $script:Proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -WorkingDirectory $Scripts -WindowStyle Hidden `
+    -RedirectStandardOutput $script:UitBestand -RedirectStandardError $script:ErrBestand -PassThru
+  $null = $script:Proc.Handle   # anders is ExitCode leeg
+  Set-Bezig $true $wat
+  $script:Timer.Start()
+}
+function Set-Bezig([bool]$b, [string]$wat) {
+  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar') { $C[$n].IsEnabled = -not $b }
+  $C.btnStop.Visibility = if ($b) { 'Visible' } else { 'Collapsed' }
+  $W.Cursor = if ($b) { [Windows.Input.Cursors]::AppStarting } else { $null }
+  Set-Voet $(if ($b) { "Bezig: $wat ..." } else { 'Klaar.' })
+}
+function Quote([string]$s) { '"' + $s.Replace('"', '') + '"' }
+
+# ================================================================= bestanden
+$script:Rijen = New-Object 'Collections.ObjectModel.ObservableCollection[EolRij]'
+$C.dgBestanden.ItemsSource = $script:Rijen
+$script:LaatsteStatus = @{}
+function Update-Teller {
+  $k = @($script:Rijen | Where-Object { $_.Kies })
+  $a = @($k | Where-Object { $_.Soort -eq 'ACC' }).Count; $m = @($k | Where-Object { $_.Soort -eq 'MUT' }).Count
+  $C.lblTeller.Text = if ($k.Count) { "$($k.Count) aangevinkt ($a ACC, $m MUT)" } else { "$($script:Rijen.Count) bestand(en)" }
+}
+function Get-Bestanden {
+  Start-Eol '-Lijst' {
+    param($json, $code, $err)
+    $j = $json | Where-Object { $_.PSObject.Properties['Bestanden'] -or $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
+    if (-not $j -or $j.Fout) {
+      $script:ShareOk = $false; Update-Status
+      $m = if ($j.Fout) { "$($j.Fout)`n`nWat te doen: $($j.Uitleg)" } else { "Geen antwoord van eol_koppeling.ps1.`n$err" }
+      Show-Melding "Bestanden ophalen mislukt.`n`n$m" 'GDS-share' 'Warning'; return
+    }
+    $script:ShareOk = $true; Update-Status
+    $script:Rijen.Clear()
+    foreach ($b in @($j.Bestanden)) {
+      $r = New-Object EolRij
+      $r.Soort = $b.Soort; $r.SoortKleur = if ($b.Soort -eq 'ACC') { '#1F2D6C' } else { '#A9822A' }
+      $r.Dealer = $b.Dealer; $r.Bestand = $b.Bestand; $r.Kb = "$($b.Kb)"
+      $r.Datum = try { [datetime]::ParseExact($b.Datum, 'yyyy-MM-dd HH:mm', $null).ToString('dd-MM-yyyy HH:mm') } catch { $b.Datum }
+      $r.Aantal = if ($null -ne $b.Aantal) { "$($b.Aantal) $(if ($b.Soort -eq 'ACC') { 'klant(en)' } else { 'boeking(en)' })" } else { '?' }
+      if ($b.Administratie) { $nm = Get-AdminNaam "$($b.Administratie)"; $r.Administratie = "$($b.Administratie)$(if ($nm) { "  ·  $nm" })" } else { $r.Administratie = '-' }
+      $r.Kiesbaar = $true; $r.Status = 'Klaar om te verwerken'; $r.StatusKleur = '#5C6379'
+      if (-not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = 'Dealer niet ingesteld'; $r.StatusKleur = $Oranje }
+      elseif ($b.Fout) { $r.Kiesbaar = $false; $r.Status = "Onleesbaar: $($b.Fout)"; $r.StatusKleur = $Rood }
+      elseif ($b.TeRecent) { $r.Kiesbaar = $false; $r.Status = 'Nog aan het binnenkomen (< 2 min)'; $r.StatusKleur = $Oranje }
+      if ($r.Kiesbaar -and $script:LaatsteStatus.ContainsKey($b.Bestand)) { $s = $script:LaatsteStatus[$b.Bestand]; $r.Status = $s[0]; $r.StatusKleur = $s[1] }
+      $r.add_PropertyChanged({ Update-Teller })
+      $script:Rijen.Add($r)
+    }
+    $C.lblLeeg.Visibility = if ($script:Rijen.Count) { 'Collapsed' } else { 'Visible' }
+    if (-not $script:Rijen.Count) { $C.lblLeeg.Text = "Geen ACC- of MUT-bestanden in $($j.Map). Alles is verwerkt." }
+    Update-Teller
+    Set-Voet "$($script:Rijen.Count) bestand(en) in $($j.Map) - opgehaald om $((Get-Date).ToString('HH:mm'))"
+  } 'Bestanden ophalen van de GDS-share'
+}
+
+function Start-Verwerking([switch]$Proef) {
+  $k = @($script:Rijen | Where-Object { $_.Kies })
+  if (-not $k.Count) { Show-Melding 'Vink eerst de bestanden aan die je wil verwerken.'; return }
+  # MUT zonder bijhorende ACC: klanten kunnen ontbreken
+  $accOpen = @($script:Rijen | Where-Object { $_.Soort -eq 'ACC' -and $_.Kiesbaar -and -not $_.Kies })
+  $mutDealers = @($k | Where-Object { $_.Soort -eq 'MUT' } | ForEach-Object Dealer | Select-Object -Unique)
+  $risico = @($accOpen | Where-Object { $mutDealers -contains $_.Dealer })
+  if ($risico.Count) {
+    $lijst = @($risico | Select-Object -First 6 | ForEach-Object { , @("$($_.Dealer)", "$($_.Bestand)") })
+    $ok = Show-Dialoog -Titel 'Klantbestanden niet geselecteerd' -Soort Warning `
+      -Kop "$($risico.Count) $(if ($risico.Count -eq 1) { 'klantbestand is' } else { 'klantbestanden zijn' }) niet geselecteerd" `
+      -Tekst "Je verwerkt boekingen zonder de klantbestanden van dezelfde dealer. Klanten die nieuw zijn in die bestanden, bestaan dan nog niet in Exact Online. Boekingen voor die klanten worden geweigerd." `
+      -Lijst $lijst -Voetnoot 'Aanbevolen: selecteer de klantbestanden ook. Klanten worden altijd eerst verwerkt, daarna de boekingen.' `
+      -Ja 'Toch verwerken' -Nee 'Annuleren' -GeenStandaard
+    if (-not $ok) { return }
+  }
+  $a = @($k | Where-Object { $_.Soort -eq 'ACC' }).Count; $m = $k.Count - $a
+  if (-not $Proef) {
+    $adm = @($k | ForEach-Object { "$($_.Administratie)" } | Select-Object -Unique | ForEach-Object {
+      $code = ($_ -split '\s+', 2)[0]; $naam = Get-AdminNaam $code; if (-not $naam -and $_ -match '^\S+\s+(.+)$') { $naam = $Matches[1] }
+      , @($code, $naam) })
+    $delen = @(); if ($a) { $delen += "$a $(if ($a -eq 1) { 'klantbestand' } else { 'klantbestanden' })" }; if ($m) { $delen += "$m $(if ($m -eq 1) { 'boekingsbestand' } else { 'boekingsbestanden' })" }
+    $ok = Show-Dialoog -Titel 'Naar Exact Online sturen' -Soort Upload -Kop "$($delen -join ' en ') verwerken" `
+      -Tekst "De gegevens worden doorgestuurd naar $(if ($adm.Count -eq 1) { 'deze administratie' } else { "deze $($adm.Count) administraties" }) in Exact Online:" `
+      -Lijst $adm -Voetnoot 'Verwerkte bestanden gaan naar de map Proceeded. Een bestand met een fout blijft staan en kan na correctie opnieuw verwerkt worden; wat al in Exact staat, wordt dan overgeslagen.' `
+      -Ja 'Verwerken' -Nee 'Annuleren' -GeenStandaard
+    if (-not $ok) { return }
+  }
+  $C.lstFouten.ItemsSource = $null; $C.btnMail.IsEnabled = $false; $C.btnProefBekijk.IsEnabled = $false; $C.btnKopieer.IsEnabled = $false
+  Set-Resultaat '#EEF0F7' '#5C6379' $(if ($Proef) { 'Proef bezig: er wordt niets gewijzigd in Exact ...' } else { 'Bezig met verwerken ...' })
+  foreach ($r in $k) { $r.Status = 'Bezig ...'; $r.StatusKleur = $Blauw }
+  $namen = ($k | ForEach-Object Bestand) -join ';'
+  $script:LaatsteRun = @{ Proef = [bool]$Proef; Bestanden = @($k | ForEach-Object Bestand) }
+  Start-Eol "-Gui $(if ($Proef) { '-Proef ' })-Bestanden $(Quote $namen)" {
+    param($json, $code, $err)
+    $res = $json | Where-Object { $_.PSObject.Properties['Bestanden'] -and $_.PSObject.Properties['Fouten'] } | Select-Object -Last 1
+    Show-Resultaat $res $code $err
+  } $(if ($Proef) { 'Proef' } else { 'Naar Exact sturen' }) -LogLeeg
+}
+function Set-Resultaat([string]$bg, [string]$fg, [string]$t) { $C.bnrResultaat.Background = Get-Kwast $bg; $C.txtResultaat.Foreground = Get-Kwast $fg; $C.txtResultaat.Text = $t }
+function Show-Resultaat($res, $code, $err) {
+  $proef = $script:LaatsteRun.Proef
+  $fouten = New-Object 'Collections.Generic.List[EolFout]'
+  if ($res) {
+    foreach ($f in @($res.Fouten)) {
+      $o = New-Object EolFout
+      $o.Kop = if ($f.Soort -eq 'Klant') { "Klant $($f.Wat)" } elseif ($f.Soort -in 'Verkoop', 'Memoriaal') { "$($f.Soort)boeking $($f.Wat)" } else { "$($f.Soort) $($f.Wat)".Trim() }
+      $o.Bestand = (@($f.Bestand, $(if ($f.Administratie) { "administratie $($f.Administratie)" })) | Where-Object { $_ }) -join '  ·  '
+      $o.Melding = $f.Melding; $o.Uitleg = $f.Uitleg
+      $fouten.Add($o)
+    }
+  } else {
+    $o = New-Object EolFout; $o.Kop = 'De verwerking stopte onverwacht'; $o.Melding = if ($err) { $err } else { "Afsluitcode $code (zie verloop)" }; $o.Uitleg = 'Bekijk het verloop links. Zegt het je niets: stuur het door naar IT Partner.'
+    $fouten.Add($o)
+  }
+  $C.lstFouten.ItemsSource = $fouten
+  # status per bestand
+  $perBestand = @{}; if ($res) { foreach ($b in @($res.Bestanden)) { $perBestand[$b.Bestand] = $b } }
+  foreach ($r in @($script:Rijen | Where-Object { $script:LaatsteRun.Bestanden -contains $_.Bestand })) {
+    $b = $perBestand[$r.Bestand]
+    if (-not $b) { $r.Status = 'Niet verwerkt'; $r.StatusKleur = $Oranje }
+    elseif ($b.Fouten) { $r.Status = "$($b.Fouten) fout(en)$(if (-not $proef) { ' - blijft staan' })"; $r.StatusKleur = $Rood }
+    elseif ($proef) { $r.Status = 'Proef OK'; $r.StatusKleur = $Groen }
+    else { $r.Status = 'Verwerkt'; $r.StatusKleur = $Groen }
+    if ($b -and $b.Fouten) { $script:LaatsteStatus[$r.Bestand] = @($r.Status, $r.StatusKleur) } else { $script:LaatsteStatus.Remove($r.Bestand) }
+    $r.Kies = $false
+  }
+  $nOk = @($perBestand.Values | Where-Object { -not $_.Fouten }).Count; $nFout = @($perBestand.Values | Where-Object { $_.Fouten }).Count
+  $script:LaatsteResultaat = [pscustomobject]@{ Res = $res; Code = $code; Err = $err; Proef = $proef; Ok = $nOk; MetFout = $nFout; Fouten = $fouten; Tijd = Get-Date }
+  if ($fouten.Count) {
+    Set-Resultaat '#FDECEB' '#8C1D17' "$(if ($proef) { 'Proef: ' })$($fouten.Count) fout(en) in $nFout bestand(en)$(if ($nOk) { ", $nOk bestand(en) $(if ($proef) { 'zonder fouten' } else { 'verwerkt' })" }). $(if (-not $proef) { 'Wat lukte, is geboekt; bestanden met fouten blijven staan en kunnen na correctie opnieuw.' })"
+  } elseif ($proef) { Set-Resultaat '#EEF0F7' '#1F2D6C' "Proef geslaagd: $nOk bestand(en) zonder fouten. Er is niets gewijzigd in Exact." }
+  else { Set-Resultaat '#E7F4EC' '#17683F' "Gelukt: $nOk bestand(en) verwerkt en naar Proceeded verplaatst." }
+  $C.btnLogOpen.IsEnabled = [bool]($res -and $res.Log -and (Test-Path $res.Log))
+  $C.btnProefBekijk.IsEnabled = [bool]($res -and $res.ProefBestand -and (Test-Path $res.ProefBestand))
+  $C.btnMail.IsEnabled = $true; $C.btnKopieer.IsEnabled = $true
+  if ($res -and $res.DagRest) { Set-Voet "Klaar in $($res.Duur) s. Exact API: nog $($res.DagRest) aanroepen vandaag." }
+  # automatisch mailen
+  $cfg = $script:Cfg
+  if (-not $proef -and $cfg.GuiMailAan -and (($fouten.Count -and $cfg.GuiMailFout) -or (-not $fouten.Count -and $cfg.GuiMailOk))) {
+    try { Send-ResultaatMail } catch { Show-Melding "Mail niet verstuurd: $($_.Exception.Message)" 'Mail' 'Warning' }
+  }
+  if (-not $proef) { Get-Bestanden }   # verwerkte bestanden verdwijnen uit de lijst
+}
+
+# ================================================================= mail via Outlook
+function ConvertTo-Html([string]$s) { [Net.WebUtility]::HtmlEncode("$s") }
+function New-ResultaatHtml($r) {
+  $kleur = if ($r.Fouten.Count) { '#B3261E' } else { '#17683F' }
+  $titel = if ($r.Fouten.Count) { "$($r.Fouten.Count) fout(en) bij het doorsturen naar Exact Online" } else { 'Doorsturen naar Exact Online gelukt' }
+  $rijen = foreach ($f in $r.Fouten) {
+    "<tr><td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top'><b>$(ConvertTo-Html $f.Kop)</b><br><span style='color:#5C6379;font-size:11px'>$(ConvertTo-Html $f.Bestand)</span></td>" +
+    "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top;color:#8C1D17'>$((ConvertTo-Html $f.Melding) -replace "`r?`n", '<br>')</td>" +
+    "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top'>$(ConvertTo-Html $f.Uitleg)</td></tr>"
+  }
+  $tabel = if ($r.Fouten.Count) { "<table cellspacing='0' style='border-collapse:collapse;width:100%;font-size:13px'><tr style='background:#EEF0F7;color:#5C6379;text-align:left'><th style='padding:8px 10px'>Wat</th><th style='padding:8px 10px'>Melding van Exact</th><th style='padding:8px 10px'>Wat te doen</th></tr>$($rijen -join '')</table>" } else { '' }
+@"
+<div style='font-family:Segoe UI,Arial,sans-serif;color:#1B2137;max-width:900px'>
+ <div style='background:#1F2D6C;color:#fff;padding:16px 20px'><div style='font-size:18px;font-weight:600'>GDS &rarr; Exact Online</div><div style='color:#C9CFE6;font-size:12px'>$(ConvertTo-Html $Klant) &middot; $env:COMPUTERNAME &middot; $($r.Tijd.ToString('dd-MM-yyyy HH:mm'))</div></div>
+ <div style='height:3px;background:$kleur'></div>
+ <div style='padding:16px 20px;background:#fff;border:1px solid #E2E5EE;border-top:0'>
+  <div style='font-size:16px;font-weight:600;color:$kleur;margin-bottom:6px'>$titel</div>
+  <p style='margin:0 0 14px 0'>$($r.Ok) bestand(en) verwerkt$(if ($r.MetFout) { ", $($r.MetFout) bestand(en) met fouten. Wat lukte, is geboekt; de bestanden met fouten blijven op de share staan en kunnen na correctie opnieuw verwerkt worden" }).</p>
+  $tabel
+  <p style='color:#8188A0;font-size:11px;margin-top:16px'>Verstuurd door het programma Exact Online-koppeling (IT Partner). De volledige log zit in bijlage.</p>
+ </div>
+</div>
+"@
+}
+function Send-OutlookMail([string]$aan, [string]$cc, [string]$onderwerp, [string]$html, [string[]]$bijlagen, [bool]$toon) {
+  if (-not $aan) { throw 'Vul bij Instellingen > Meldingen een adres in bij "Aan".' }
+  try { $ol = New-Object -ComObject Outlook.Application } catch { throw 'Outlook (klassiek) is niet geïnstalleerd of kan niet gestart worden voor deze Windows-gebruiker.' }
+  $m = $ol.CreateItem(0); $m.To = $aan; if ($cc) { $m.CC = $cc }; $m.Subject = $onderwerp; $m.HTMLBody = $html
+  foreach ($b in $bijlagen) { if ($b -and (Test-Path $b)) { [void]$m.Attachments.Add($b) } }
+  if ($toon) { $m.Display() } else { $m.Send() }
+}
+function Send-ResultaatMail {
+  $r = $script:LaatsteResultaat; if (-not $r) { return }
+  $cfg = $script:Cfg
+  $ond = if ($r.Fouten.Count) { "[$Klant] Exact Online: $($r.Fouten.Count) fout(en) bij het doorsturen" } else { "[$Klant] Exact Online: doorsturen gelukt" }
+  $log = if ($r.Res -and $r.Res.Log) { $r.Res.Log } else { $null }
+  Send-OutlookMail $cfg.GuiMailAan $cfg.GuiMailCc $ond (New-ResultaatHtml $r) @($log) ([bool]$cfg.GuiMailToon)
+  Set-Voet "Mail $(if ($cfg.GuiMailToon) { 'klaargezet in Outlook' } else { 'verstuurd' }) naar $($cfg.GuiMailAan)"
+}
+
+# ================================================================= vensters: inhoud / proef
+function ConvertTo-Tabel($rijen, [string[]]$kolommen) {
+  $dt = New-Object Data.DataTable
+  foreach ($k in $kolommen) { [void]$dt.Columns.Add($k) }
+  foreach ($r in @($rijen)) {
+    $row = $dt.NewRow()
+    foreach ($k in $kolommen) {
+      $v = $r.$k
+      $row[$k] = if ($null -eq $v) { '' } elseif ($v -is [decimal] -or $v -is [double] -or ($k -match 'Bedrag' -and $v -is [ValueType])) { ([decimal]$v).ToString('N2', $NL) } else { "$v" }
+    }
+    $dt.Rows.Add($row)
+  }
+  , $dt
+}
+function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSelectie, [switch]$Tekst, [switch]$Enkel) {
+  $d = New-Venster $DetailXaml; $d.Owner = $W; $d.Title = $titel
+  $g1 = $d.FindName('g1'); $g2 = $d.FindName('g2'); $tx = $d.FindName('tx')
+  $d.FindName('t1').Text = $titel; $d.FindName('t2').Text = $sub
+  $g1.ItemsSource = $tabel1.DefaultView
+  if ($Enkel) { $d.FindName('rOnder').Height = '0'; $d.FindName('rTussen').Height = '0'; $d.FindName('onder').Visibility = 'Collapsed' }
+  if ($Tekst) { $g2.Visibility = 'Collapsed'; $tx.Visibility = 'Visible' }
+  if ($opSelectie) {
+    $script:DetailSel = $opSelectie; $script:DetailG2 = $g2; $script:DetailTx = $tx
+    $g1.CanUserSortColumns = $false
+    $g1.Add_SelectionChanged({ Invoke-Veilig { $i = $this.SelectedIndex; if ($i -ge 0) { & $script:DetailSel $i $script:DetailG2 $script:DetailTx } } })
+    if ($tabel1.Rows.Count) { $g1.SelectedIndex = 0 }
+  }
+  if ($Schermafdruk) {   # testmodus
+    $d.Owner = $null; $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.Show(); $d.UpdateLayout(); $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+    $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $fs = [IO.File]::Create($Schermafdruk.Replace('.png', '-detail.png')); $enc.Save($fs); $fs.Close(); $d.Close(); return
+  }
+  [void]$d.ShowDialog()
+}
+function Show-Inhoud {
+  $r = $C.dgBestanden.SelectedItem
+  if (-not $r) { $r = @($script:Rijen | Where-Object { $_.Kies }) | Select-Object -First 1 }
+  if (-not $r) { Show-Melding 'Selecteer eerst een bestand in de lijst.'; return }
+  $script:ToonRij = $r
+  Start-Eol "-Lijst -Toon $(Quote $r.Bestand)" {
+    param($json, $code, $err)
+    $j = $json | Select-Object -Last 1
+    if (-not $j -or $j.Fout) { Show-Melding "Kon het bestand niet lezen.`n`n$(if ($j) { $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
+    $r = $script:ToonRij
+    if ($j.Soort -eq 'ACC') {
+      $t = ConvertTo-Tabel $j.Klanten @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
+      Show-Detail $r.Bestand "Klanten (ACC) - dealer $($r.Dealer), administratie $($r.Administratie) - $(@($j.Klanten).Count) klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg." $t -Enkel
+    } else {
+      $script:ToonBoekingen = @($j.Boekingen)
+      $rij = foreach ($b in $script:ToonBoekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = $b.Soort; Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "LET OP: $($b.Controle)" } else { 'OK' }) } }
+      $t = ConvertTo-Tabel $rij @('Boekstuk', 'Soort', 'Dagboek', 'Datum', 'Klant', 'Omschrijving', 'Bedrag', 'Regels', 'Controle')
+      $fout = @($script:ToonBoekingen | Where-Object { $_.Controle }).Count
+      Show-Detail $r.Bestand "Boekingen (MUT) - dealer $($r.Dealer), administratie $($r.Administratie) - $($script:ToonBoekingen.Count) boeking(en)$(if ($fout) { ", $fout met een probleem" }). Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief)." $t {
+        param($i, $g2, $tx)
+        $g2.ItemsSource = (ConvertTo-Tabel $script:ToonBoekingen[$i].Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView
+      }
+    }
+  } "Inhoud van $($r.Bestand) lezen"
+}
+function Show-ProefBoekingen {
+  $p = $script:LaatsteResultaat.Res.ProefBestand
+  $script:ProefLijst = @(Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json)
+  $rij = foreach ($b in $script:ProefLijst) { [pscustomobject]@{ Soort = $b.Soort; Boeking = $b.Sleutel; Datum = $b.Datum; Dagboek = $b.Dagboek; Dealer = $b.Dealer; Administratie = $b.Administratie; Bestand = $b.Bestand } }
+  Show-Detail 'Proefboekingen' "$($script:ProefLijst.Count) boeking(en) zoals ze naar Exact zouden gaan (er is niets verstuurd). Klik op een boeking voor de inhoud." (ConvertTo-Tabel $rij @('Soort', 'Boeking', 'Datum', 'Dagboek', 'Dealer', 'Administratie', 'Bestand')) {
+    param($i, $g2, $tx)
+    $tx.Text = $script:ProefLijst[$i].Body | ConvertTo-Json -Depth 8
+  } -Tekst
+}
+
+# ================================================================= logboek
+function Update-Logs {
+  $C.lstLogs.Items.Clear()
+  $map = Join-Path $Root 'logs'
+  if (Test-Path $map) {
+    foreach ($f in @(Get-ChildItem $map -Filter 'eol-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 200)) {
+      $it = New-Object Windows.Controls.ListBoxItem
+      $it.Content = "$($f.LastWriteTime.ToString('dd-MM-yyyy HH:mm'))   $(if ($f.Name -match 'proef') { 'proef' } else { '' })"
+      $it.Tag = $f.FullName; $it.Padding = '8,5'
+      [void]$C.lstLogs.Items.Add($it)
+    }
+  }
+}
+
+# ================================================================= Exact aanmelden
+function Open-ExactAanmelding {
+  Save-Instellingen -Stil
+  $cfg = $script:Cfg
+  if (-not $cfg.EolClientId) { throw 'Vul eerst de Client ID in (2).' }
+  $k = Get-ExactKluis; if (-not ($k -and $k.ClientSecret)) { throw 'Vul eerst het client secret in (2).' }
+  $url = "$($cfg.EolUrl)/api/oauth2/auth?client_id=$([uri]::EscapeDataString($cfg.EolClientId))&redirect_uri=$([uri]::EscapeDataString($cfg.EolRedirectUri))&response_type=code&force_login=1"
+  Start-Process $url
+  Set-Voet 'Meld aan in de browser, sta de app toe en plak daarna de adresregel van de Volvo-pagina.'
+}
+function Invoke-Koppelen {
+  $code = $C.txtCode.Text.Trim()
+  if ($code -notmatch 'code=' -and $code -notmatch '^[^\s/?&=]{30,}$') { throw 'Plak de volledige adresregel van de Volvo-pagina (met ?code=...).' }
+  Save-Instellingen -Stil
+  Start-Eol "-SetupCode $(Quote $code)" {
+    param($json, $code, $err)
+    $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
+    if (-not $j) { Show-Melding "Koppelen mislukt.`n`n$err`n`nDe code is maar enkele minuten geldig en maar één keer bruikbaar: begin opnieuw bij a." 'Exact' 'Warning'; return }
+    $C.txtCode.Clear()
+    Set-AdminLijst $j
+    Show-Melding "Gekoppeld met Exact als $($j.Naam) ($($j.Gebruiker)).`n$(@($j.Administraties).Count) administratie(s) beschikbaar." 'Exact'
+  } 'Koppelen met Exact'
+}
+function Set-AdminLijst($j) {
+  $h = @{}; if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in $o.Keys) { $h[$k] = $o[$k] } }
+  $namen = @{}; foreach ($a in @($j.Administraties)) { $namen["$($a.Code)"] = "$($a.Naam)" }
+  $h.GuiAdminNamen = $namen; $h.GuiExactGebruiker = "$($j.Naam)"
+  Save-InstellingenBestand $h
+  $C.lstAdmins.Items.Clear()
+  foreach ($a in @($j.Administraties)) { $it = New-Object Windows.Controls.ListBoxItem; $it.Content = "$($a.Code)   $($a.Naam)"; $it.Tag = "$($a.Code)"; $it.Padding = '8,4'; [void]$C.lstAdmins.Items.Add($it) }
+  foreach ($r in $script:Dealers) { $r.Naam = Get-AdminNaam "$($r.Administratie)" }
+  Update-Status
+}
+
+# ================================================================= resultaat kopiëren
+function Copy-Resultaat {
+  $r = $script:LaatsteResultaat; if (-not $r) { return }
+  $sb = New-Object Text.StringBuilder
+  [void]$sb.AppendLine("Exact Online-koppeling - $Klant - $($r.Tijd.ToString('dd-MM-yyyy HH:mm')) - $env:COMPUTERNAME")
+  [void]$sb.AppendLine($(if ($r.Proef) { 'Proef (er is niets gewijzigd in Exact)' } else { 'Verwerking naar Exact Online' }))
+  [void]$sb.AppendLine('')
+  [void]$sb.AppendLine($C.txtResultaat.Text)
+  if ($r.Res -and $r.Res.Bestanden) {
+    [void]$sb.AppendLine(''); [void]$sb.AppendLine('Bestanden:')
+    foreach ($b in @($r.Res.Bestanden)) { [void]$sb.AppendLine("  $($b.Bestand)  -  $(if ($b.Fouten) { "$($b.Fouten) fout(en)" } elseif ($r.Proef) { 'proef OK' } else { 'verwerkt' })") }
+  }
+  if ($r.Fouten.Count) {
+    [void]$sb.AppendLine(''); [void]$sb.AppendLine("Fouten ($($r.Fouten.Count)):")
+    $i = 0
+    foreach ($f in $r.Fouten) {
+      $i++; [void]$sb.AppendLine(''); [void]$sb.AppendLine("$i. $($f.Kop)")
+      if ($f.Bestand) { [void]$sb.AppendLine("   $($f.Bestand)") }
+      if ($f.Melding) { [void]$sb.AppendLine("   Melding: $($f.Melding)") }
+      if ($f.Uitleg) { [void]$sb.AppendLine("   Wat te doen: $($f.Uitleg)") }
+    }
+  }
+  if ($r.Res -and $r.Res.Log) { [void]$sb.AppendLine(''); [void]$sb.AppendLine("Volledige log: $($r.Res.Log)") }
+  [Windows.Clipboard]::SetText($sb.ToString())
+  $C.icoKopieer.Text = [string][char]0xE73E; $C.lblKopieer.Text = 'Gekopieerd'
+  $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromSeconds(2)
+  $t.Add_Tick({ $C.icoKopieer.Text = [string][char]0xE8C8; $C.lblKopieer.Text = 'Kopiëren'; $this.Stop() }); $t.Start()
+  Set-Voet 'Resultaat gekopieerd naar het klembord.'
+}
+
+# ================================================================= updates via GitHub
+# Bij het opstarten wordt (op de achtergrond, max. 8 s) de laatste release van GitHub opgevraagd. Is die nieuwer dan
+# scripts\versie.txt, dan wordt gevraagd of je wil bijwerken. Bijwerken = zip downloaden, SHA-256 nakijken, het
+# programma sluiten, scripts\ vervangen (met backup in backup\) en opnieuw starten. klant.psd1, instellingen, logs en
+# archief worden nooit aangeraakt. Uitzetten: UpdateUit = $true in klant.psd1; andere repo: UpdateRepo.
+$VersieBestand = Join-Path $Scripts 'versie.txt'
+$script:Versie = if (Test-Path $VersieBestand) { (Get-Content $VersieBestand -TotalCount 1).Trim() } else { '0.0.0' }
+$UpdateRepo = if ($script:Cfg.UpdateRepo) { "$($script:Cfg.UpdateRepo)" } else { 'IT-Partner-BV/ITP-EOL-Koppeling' }
+function ConvertTo-Versie([string]$v) { $v = ($v -replace '^[vV]', '').Trim(); try { [version]$v } catch { [version]'0.0.0' } }
+function New-WebClient {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = "ITP-EOL-Koppeling/$($script:Versie)"; $wc.Headers['Accept'] = 'application/vnd.github+json'
+  $wc.Encoding = [Text.Encoding]::UTF8; $wc.Proxy = [Net.WebRequest]::GetSystemWebProxy(); $wc.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials
+  $wc
+}
+function Read-Release([string]$json) {
+  $j = $json | ConvertFrom-Json
+  $zip = @($j.assets | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
+  if (-not $zip) { throw 'De release op GitHub heeft geen zip-bestand.' }
+  [pscustomobject]@{ Versie = ConvertTo-Versie $j.tag_name; Tag = $j.tag_name; Notities = "$($j.body)"; Url = $zip.browser_download_url; Naam = $zip.name
+                     Sha256 = if ("$($zip.digest)" -match '^sha256:([0-9a-fA-F]{64})$') { $Matches[1].ToLower() } else { '' }; Datum = $j.published_at }
+}
+function Test-Update([switch]$Handmatig) {
+  if ($script:Cfg.UpdateUit -and -not $Handmatig) { return }
+  if ($script:UpdateTaak) { return }
+  $url = "https://api.github.com/repos/$UpdateRepo/releases/latest"
+  if ($Handmatig) { Set-Voet 'Zoeken naar een nieuwe versie ...' }
+  try { $wc = New-WebClient; $script:UpdateTaak = $wc.DownloadStringTaskAsync($url) }
+  catch { if ($Handmatig) { Show-Melding "Kon niet controleren op updates.`n`n$($_.Exception.Message)" 'Updates' 'Warning' }; return }
+  $start = Get-Date
+  $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(250)
+  $t.Add_Tick({
+    $taak = $script:UpdateTaak
+    if (-not $taak.IsCompleted -and ((Get-Date) - $start).TotalSeconds -lt 8) { return }
+    $this.Stop(); $script:UpdateTaak = $null
+    try {
+      if (-not $taak.IsCompleted) { throw 'GitHub antwoordt niet (time-out).' }
+      if ($taak.IsFaulted) { throw $taak.Exception.GetBaseException() }
+      $rel = Read-Release $taak.Result
+      if ($rel.Versie -gt (ConvertTo-Versie $script:Versie)) { Invoke-UpdateVraag $rel }
+      elseif ($Handmatig) { Set-Voet 'Klaar.'; Show-Dialoog -Titel 'Updates' -Kop 'Je gebruikt de nieuwste versie' -Tekst "Versie $($script:Versie) is de meest recente versie." | Out-Null }
+    } catch {
+      $m = $_.Exception.Message; if ($m -match '\(404\)') { $m = 'Er is nog geen versie gepubliceerd op GitHub.' }
+      if ($Handmatig) { Set-Voet 'Klaar.'; Show-Melding "Kon niet controleren op updates.`n`n$m" 'Updates' 'Warning' }
+    }
+  }.GetNewClosure())
+  $t.Start()
+}
+function Invoke-UpdateVraag($rel) {
+  $notes = (($rel.Notities -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12) -join "`n").Trim()
+  if (-not $notes) { $notes = 'Verbeteringen en foutoplossingen.' }
+  $ok = Show-Dialoog -Titel 'Nieuwe versie' -Soort Update -Kop "Versie $($rel.Versie) is beschikbaar" `
+    -Tekst "Je gebruikt versie $($script:Versie).`n`nWat is er nieuw:`n$notes" `
+    -Voetnoot 'Het programma sluit even af en start daarna vanzelf opnieuw. Je instellingen, de Exact-koppeling en het logboek blijven behouden.' `
+    -Ja 'Nu bijwerken' -Nee 'Later'
+  if ($ok) { Install-Update $rel }
+}
+function Install-Update($rel) {
+  if ($script:Proc) { Show-Melding "Er loopt nog een verwerking.`n`nWacht tot ze klaar is en probeer dan opnieuw." 'Bijwerken' 'Warning'; return }
+  Set-Voet "Versie $($rel.Versie) downloaden ..."; $W.Cursor = 'Wait'
+  try {
+    $map = Join-Path ([IO.Path]::GetTempPath()) "eol-update-$($rel.Versie)-$PID"
+    Remove-Item -Recurse -Force $map -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $map | Out-Null
+    $zip = Join-Path $map $rel.Naam
+    (New-WebClient).DownloadFile($rel.Url, $zip)
+    if ($rel.Sha256) {
+      $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+      if ($h -ne $rel.Sha256) { throw "Het gedownloade bestand is niet in orde (controlegetal klopt niet). Er is niets gewijzigd." }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $uit = Join-Path $map 'uit'; [IO.Compression.ZipFile]::ExtractToDirectory($zip, $uit)
+    $nieuw = Get-ChildItem $uit -Recurse -Filter 'eol_koppeling.ps1' | Select-Object -First 1
+    if (-not $nieuw) { throw 'De download bevat het programma niet. Er is niets gewijzigd.' }
+    $bron = Split-Path $nieuw.FullName -Parent
+    $updater = Join-Path $map 'bijwerken.ps1'
+    # liefst het updatescript uit de nieuwe versie, anders het huidige
+    $upd = @((Join-Path $bron 'eol_update.ps1'), (Join-Path $Scripts 'eol_update.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $upd) { throw 'Het updatescript ontbreekt. Er is niets gewijzigd.' }
+    Copy-Item $upd $updater
+    $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$updater`" -Bron `"$bron`" -Doel `"$Root`" -WachtOp $PID -Versie `"$($rel.Versie)`" -Vorige `"$($script:Versie)`""
+    Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arg -WindowStyle Hidden
+    $script:UpdateBezig = $true
+    $W.Close()
+  } catch { $W.Cursor = $null; Set-Voet 'Bijwerken mislukt.'; Show-Melding "Bijwerken is niet gelukt.`n`n$($_.Exception.Message)" 'Bijwerken' 'Error' }
+}
+
+# ================================================================= knoppen
+$C.btnOphalen.Add_Click({ Invoke-Veilig { Get-Bestanden } })
+$C.btnAlles.Add_Click({ foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } } })
+$C.btnNiets.Add_Click({ foreach ($r in $script:Rijen) { $r.Kies = $false } })
+$C.btnBekijk.Add_Click({ Invoke-Veilig { Show-Inhoud } })
+$C.dgBestanden.Add_MouseDoubleClick({ Invoke-Veilig { if ($C.dgBestanden.SelectedItem) { Show-Inhoud } } })
+$C.btnProef.Add_Click({ Invoke-Veilig { Start-Verwerking -Proef } })
+$C.btnUpload.Add_Click({ Invoke-Veilig { Start-Verwerking } })
+$C.btnStop.Add_Click({ Invoke-Veilig {
+  if ($script:Proc -and (Show-Dialoog -Titel 'Verwerking stoppen' -Soort Warning -Kop 'De verwerking stoppen?' `
+      -Tekst 'Wat al verwerkt is, blijft in Exact Online staan. Het bestand dat nu bezig is, blijft op de share en kan later opnieuw verwerkt worden; wat al verwerkt is, wordt dan overgeslagen.' `
+      -Ja 'Stoppen' -Nee 'Verder laten lopen' -GeenStandaard)) {
+    try { $script:Proc.Kill() } catch {}
+  } } })
+$C.btnMail.Add_Click({ Invoke-Veilig { Send-ResultaatMail } })
+$C.btnKopieer.Add_Click({ Invoke-Veilig { Copy-Resultaat } })
+$C.btnUpdate.Add_Click({ Invoke-Veilig { Test-Update -Handmatig } })
+$C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
+$C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
+$C.btnNaarInst.Add_Click({ $C.tabs.SelectedIndex = 1 })
+
+$C.btnBewaar.Add_Click({ Invoke-Veilig { Save-Instellingen } })
+$C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
+$C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
+$C.btnKoppel.Add_Click({ Invoke-Veilig { Invoke-Koppelen } })
+$C.btnAdmins.Add_Click({ Invoke-Veilig {
+  Save-Instellingen -Stil
+  Start-Eol '-Administraties -Json' {
+    param($json, $code, $err)
+    $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
+    if (-not $j) { Show-Melding "Administraties ophalen mislukt.`n`n$err" 'Exact' 'Warning'; return }
+    Set-AdminLijst $j
+  } 'Administraties ophalen' } })
+$C.btnDealerPlus.Add_Click({ $r = New-Object EolDealerRij; $r.Dealer = ''; $r.Administratie = ''; $script:Dealers.Add($r); $C.dgDealers.SelectedItem = $r })
+$C.btnDealerMin.Add_Click({ $r = $C.dgDealers.SelectedItem; if ($r -is [EolDealerRij]) { [void]$script:Dealers.Remove($r) } })
+$C.lstAdmins.Add_MouseDoubleClick({
+  $a = $C.lstAdmins.SelectedItem; $r = $C.dgDealers.SelectedItem
+  if (-not $a) { return }
+  if (-not ($r -is [EolDealerRij])) { Show-Melding 'Selecteer eerst een dealer in de tabel erboven.'; return }
+  $r.Administratie = "$($a.Tag)"; $r.Naam = Get-AdminNaam "$($a.Tag)"
+})
+$C.btnTestmail.Add_Click({ Invoke-Veilig {
+  Save-Instellingen -Stil
+  $f = New-Object EolFout; $f.Kop = 'Klant 000000 VOORBEELD'; $f.Bestand = 'ACC_000000_01_TEST.xml  ·  administratie 0'; $f.Melding = 'Dit is een testmail: er is niets misgelopen.'; $f.Uitleg = 'Niets te doen.'
+  $r = [pscustomobject]@{ Res = $null; Ok = 0; MetFout = 0; Fouten = @($f); Tijd = Get-Date }
+  Send-OutlookMail $script:Cfg.GuiMailAan $script:Cfg.GuiMailCc "[$Klant] Exact Online-koppeling: testmail" (New-ResultaatHtml $r) @() ([bool]$script:Cfg.GuiMailToon)
+  Set-Voet 'Testmail klaargezet/verstuurd via Outlook.'
+} })
+$C.btnLogsVernieuw.Add_Click({ Update-Logs })
+$C.btnLogsMap.Add_Click({ Start-Process explorer.exe -ArgumentList (Quote (Join-Path $Root 'logs')) })
+$C.btnRegister.Add_Click({ Invoke-Veilig { $p = Join-Path $Root 'archief\eol_geboekt.csv'; if (Test-Path $p) { Start-Process $p } else { Show-Melding 'Nog niets geboekt.' } } })
+$C.lstLogs.Add_SelectionChanged({ $it = $C.lstLogs.SelectedItem; if ($it) { try { $C.txtLogInhoud.Text = Get-Content $it.Tag -Raw } catch { $C.txtLogInhoud.Text = $_.Exception.Message } } })
+$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedIndex -eq 2) { Update-Logs } })
+$W.Add_Closing({
+  if ($script:Proc -and -not $script:UpdateBezig) {
+    if (-not (Show-Dialoog -Titel 'Afsluiten' -Soort Warning -Kop 'Er loopt nog een verwerking' -Tekst 'Als je het programma nu sluit, wordt de verwerking gestopt. Wat al verwerkt is, blijft in Exact Online staan.' -Ja 'Toch afsluiten' -Nee 'Annuleren' -GeenStandaard)) { $_.Cancel = $true; return }
+    try { $script:Proc.Kill() } catch {}
+  }
+})
+
+# ================================================================= start
+Show-Instellingen
+$namen = $script:Cfg.GuiAdminNamen
+if ($namen -is [hashtable]) { foreach ($k in ($namen.Keys | Sort-Object { $namen[$_] })) { $it = New-Object Windows.Controls.ListBoxItem; $it.Content = "$k   $($namen[$k])"; $it.Tag = $k; $it.Padding = '8,4'; [void]$C.lstAdmins.Items.Add($it) } }
+Update-Status
+Update-Teller
+$C.lblVersie.Text = "Versie $($script:Versie)"
+if ($Tab) { $C.tabs.SelectedIndex = [int]$Tab }
+
+if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophalen / proef, PNG bewaren, sluiten
+  $W.WindowStartupLocation = 'Manual'; $W.Left = -3000; $W.Top = 0; $W.ShowActivated = $false
+  $W.Show(); $W.UpdateLayout()
+  function Wait-Gui { $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while (($script:Proc -or $script:Timer.IsEnabled) -and $s.Elapsed.TotalSeconds -lt 180) }
+  if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
+  if ($env:EOL_GUI_TEST -match 'lijst|proef|echt') { Get-Bestanden; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'dialoog') {   # alle soorten dialogen als PNG + hoofdvenster na een echte run
+    Get-Bestanden; Wait-Gui
+    foreach ($r in $script:Rijen) { $r.Kies = ($r.Kiesbaar -and $r.Soort -eq 'MUT') }
+    Start-Verwerking; Wait-Gui; Wait-Gui
+    Show-Melding "Bestanden ophalen mislukt.`n`nDe netwerknaam kan niet worden gevonden. Kijk de share-instellingen na." 'GDS-share' 'Warning'
+    Show-Melding "Bijwerken is niet gelukt.`n`nHet gedownloade bestand is niet in orde (controlegetal klopt niet). Er is niets gewijzigd." 'Bijwerken' 'Error'
+    Copy-Resultaat; [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-klembord.txt'), [Windows.Clipboard]::GetText(), [Text.Encoding]::UTF8)
+    [void](Show-Dialoog -Titel 'Nieuwe versie' -Soort Update -Kop 'Versie 1.2.0 is beschikbaar' -Tekst "Je gebruikt versie $($script:Versie).`n`nWat is er nieuw:`n- Sneller: ongewijzigde klanten worden overgeslagen`n- Knop Kopiëren bij het resultaat" -Voetnoot 'Het programma sluit even af en start daarna vanzelf opnieuw. Je instellingen, de Exact-koppeling en het logboek blijven behouden.' -Ja 'Nu bijwerken' -Nee 'Later')
+  }
+  if ($env:EOL_GUI_TEST -match '^(proef|echt)$') {
+    foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq '000188') { $r.Kies = $true } }
+    if ($env:EOL_GUI_TEST -match 'echt' -and -not $script:DlgSchermafdruk) { function Show-Dialoog { $true } }
+    Start-Verwerking -Proef:($env:EOL_GUI_TEST -match 'proef'); Wait-Gui; Wait-Gui
+  }
+  $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+  $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$W.ActualWidth, [int]$W.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+  $bmp.Render($W); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+  $fs = [IO.File]::Create($Schermafdruk); $enc.Save($fs); $fs.Close(); $W.Close(); return
+}
+if (-not $C.bnrWelkom.IsVisible -and $C.bnrWelkom.Visibility -eq 'Collapsed') { $W.Add_ContentRendered({ Invoke-Veilig { Get-Bestanden } }) }
+$W.Add_ContentRendered({ try { Test-Update } catch {} })
+[void]$W.ShowDialog()

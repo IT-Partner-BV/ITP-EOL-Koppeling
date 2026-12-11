@@ -1,0 +1,809 @@
+﻿<#
+.SYNOPSIS
+  Koppeling Volvo GDS <-> Exact Online via de REST API (vervangt de EOLVolvoTrucks-tool van Exact, 12-2026).
+
+.DESCRIPTION
+  GDS -> Exact (elke run):
+    1. Verbindt met de GDS-share als PbidatGebruiker (zelfde mechanisme als dagelijks_delta.ps1).
+    2. Eerst ALLE ACC_<dealer>_*.XML (klanten), daarna pas MUT_<dealer>_*.XML (boekingen), op naam = chronologisch.
+       - ACC: crm/Accounts aanmaken of bijwerken op code.
+       - MUT type 20/21 (verkoopfactuur/-creditnota): salesentry/SalesEntries (dagboek, klant, boekstuknr, regels met btw).
+       - MUT type 90 (memoriaal): generaljournalentry/GeneralJournalEntries.
+       - Kostendragers (Costunit, per voertuig) die nog niet bestaan, worden aangemaakt met de omschrijving uit het bestand.
+    3. Een bestand waarvan ALLES geboekt is (of al in Exact stond) gaat naar <EolMap>\Proceeded.
+       Een bestand met fouten blijft staan; de volgende run probeert enkel wat nog niet geboekt is opnieuw.
+    Dubbel boeken wordt voorkomen door (a) het register ..\archief\eol_geboekt.csv en (b) vóór elke boeking in Exact
+    te kijken of dat dagboek + boekstuknummer (zelfde jaar) al bestaat.
+
+  Exact -> GDS (kredietcontrole, enkel als EolKredietMap ingevuld is, max. 1x per dag vanaf EolKredietUur):
+    openstaande posten (read/financial/ReceivablesList) + kredietlimiet per klant -> eExact-XML in EolKredietMap.
+    LET OP: het formaat is afgeleid uit de oude tool en moet nog bevestigd worden door Volvo.
+
+  Instellingen in ..\klant.psd1 (EolUrl, EolDivisie, EolClientId, EolRedirectUri, EolDealer, EolMap, EolKredietMap, EolKredietUur).
+  Client secret + tokens: DPAPI in %APPDATA%\DmsAgent\<Prefix>-eol.xml (enkel leesbaar voor deze Windows-gebruiker
+  op deze machine) -> -Setup uitvoeren als de gebruiker van de geplande taak (Administrator).
+  Werkt in Windows PowerShell 5.1 en PowerShell 7, zonder modules.
+
+.EXAMPLE
+  .\eol_koppeling.ps1 -Setup                 # eenmalig: client secret + aanmelden bij Exact, toont de administraties
+  .\eol_koppeling.ps1 -Administraties        # administraties (division) waar de aangemelde gebruiker aan kan
+  .\eol_koppeling.ps1 -BtwLijst              # btw-codes per administratie (voor EolGeenBtwCode)
+  .\eol_koppeling.ps1 -KlantCode 002689      # alleen lezen: hoe staat deze klant nu in Exact
+  .\eol_koppeling.ps1 -Offline -Map C:\test  # enkel bestanden lezen en controleren, geen Exact, niets verplaatst
+  .\eol_koppeling.ps1 -Proef                 # opzoekingen in Exact (wat bestaat, wat ontbreekt), NIETS schrijven of verplaatsen
+  .\eol_koppeling.ps1                        # echt boeken en verplaatsen
+  .\eol_koppeling.ps1 -Taak                  # zoals de geplande taak (foutmail, max. 1 per 4 uur)
+  .\eol_koppeling.ps1 -Krediet               # enkel de kredietcontrole-export (ook buiten het uur)
+#>
+param(
+  [switch]$Setup,
+  [switch]$Administraties,
+  [switch]$BtwLijst,
+  [switch]$Offline,
+  [switch]$Proef,
+  [switch]$Taak,
+  [switch]$Krediet,
+  [string]$Map,
+  [string]$KlantCode,  # enkel opvragen: hoe staat deze klant in Exact (per administratie)
+  # ---- voor de GUI (eol_gui.ps1) ----
+  [string[]]$Bestanden,  # enkel deze bestandsnamen verwerken (rest blijft staan)
+  [switch]$Lijst,        # ACC/MUT-bestanden op de share oplijsten als JSON (leest enkel)
+  [string]$SetupCode,    # setup zonder vragen: code uit de redirect; client secret staat al in de kluis (GUI)
+  [switch]$Json,         # -Administraties: resultaat als JSON
+  [string]$Toon,         # met -Lijst: inhoud van dit ene bestand als JSON (klanten of boekingen)
+  [switch]$Gui           # op het einde een JSON-samenvatting (bestanden, fouten met uitleg) voor de GUI
+)
+$ErrorActionPreference = 'Stop'
+if ([Console]::IsOutputRedirected) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {} }
+if ($Bestanden) { $Bestanden = @($Bestanden | ForEach-Object { "$_" -split '[;,]' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }   # -File geeft "a;b" als één tekst
+function Out-GuiJson($o) { [Console]::Out.WriteLine('##JSON##' + ($o | ConvertTo-Json -Depth 6 -Compress)) }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$cfg = Import-PowerShellDataFile (Join-Path $root 'klant.psd1')
+# Instellingen uit het programma (eol_gui.ps1) gaan in een apart bestand en overschrijven klant.psd1 (klant.psd1 blijft onaangeroerd).
+$instPad = Join-Path $root 'eol_instellingen.psd1'   # (niet $gui: botst met de switch -Gui)
+if (Test-Path $instPad) { $o = Import-PowerShellDataFile $instPad; foreach ($s in @($o.Keys)) { $cfg[$s] = $o[$s] } }
+. (Join-Path $PSScriptRoot 'DmsAuth.ps1')
+$Inv = [Globalization.CultureInfo]::InvariantCulture
+$Klant = if ($cfg.Klant) { $cfg.Klant } else { 'DMS' }
+$EolUrl = if ($cfg.EolUrl) { "$($cfg.EolUrl)".TrimEnd('/') } else { 'https://start.exactonline.be' }
+# Eén dealer (EolDealer + EolDivisie) of meerdere: EolDealers = @{ '000188' = 14055; '000189' = 13977 } (dealer -> division).
+# Bij meerdere dealers krijgt elke dealer zijn eigen administratie, opzoektabellen, register-sleutels en kredietbestand.
+$Meerdere = $cfg.EolDealers -is [hashtable] -and $cfg.EolDealers.Count -gt 0
+$Paren = if ($Meerdere) { @($cfg.EolDealers.GetEnumerator() | Sort-Object Name | ForEach-Object { [pscustomobject]@{ Dealer = "$($_.Name)"; Divisie = [int]$_.Value } }) }
+         else { @([pscustomobject]@{ Dealer = $(if ($cfg.EolDealer) { "$($cfg.EolDealer)" } else { '*' }); Divisie = [int]$cfg.EolDivisie }) }
+$Dealer = $Paren[0].Dealer
+$Divisie = $Paren[0].Divisie
+$Voor = ''   # voorvoegsel register-sleutel: "<dealer>|" bij meerdere dealers
+foreach ($m in 'logs','archief','werk') { New-Item -ItemType Directory -Force (Join-Path $root $m) | Out-Null }
+$stempel = Get-Date -Format 'yyyyMMdd-HHmm'
+$log = Join-Path $root "logs\eol-$stempel$(if ($Proef -or $Offline) { '-proef' }).log"
+$Register = Join-Path $root 'archief\eol_geboekt.csv'
+$KdCache = Join-Path $root 'archief\eol_kostendragers.txt'
+$Kluis = Join-Path $env:APPDATA "DmsAgent\$($cfg.Prefix)-eol.xml"
+$script:Stap = 'Start'; $script:Begin = Get-Date
+$script:Fouten = New-Object Collections.Generic.List[string]
+$script:FoutObj = New-Object Collections.Generic.List[object]   # zelfde fouten, gestructureerd (GUI / mail)
+
+# Exact-foutmeldingen vertalen naar wat een boekhouder moet doen. Eerste treffer per regel; meerdere regels mogelijk.
+function Get-FoutUitleg([string]$m) {
+  $r = @(
+    @('Ongeldige referentie: Betalingsvoorwaarde|betalingsvoorwaarde .* bestaat niet|betalingsconditie .* bestaat niet', 'De betalingsvoorwaarde uit het DMS bestaat niet in Exact. Maak ze aan in Exact (Stamgegevens > Betalingsvoorwaarden) of corrigeer de klant in het DMS.'),
+    @('controlecijfer btw|btw-/ondernemingsnummer', 'Het btw-nummer van de klant klopt niet (controlecijfer). Corrigeer het btw-nummer in het DMS; daarna wordt het bestand opnieuw verwerkt.'),
+    @('klant .* bestaat niet in Exact', 'De klant van deze boeking bestaat (nog) niet in Exact. Meestal komt hij mee in een ACC-bestand: verwerk eerst de ACC-bestanden, of maak de klant manueel aan.'),
+    @('grootboekrekening .* bestaat niet', 'De grootboekrekening uit het DMS bestaat niet in deze Exact-administratie. Maak ze aan in Exact of laat de koppeling in het DMS aanpassen.'),
+    @('btw-code .* bestaat niet|geen btw-code zonder btw', 'De btw-code uit het DMS bestaat niet (of is geblokkeerd) in Exact. Kijk de btw-codes na in Exact of stel de code voor regels zonder btw in (Instellingen).'),
+    @('kostenplaats .* bestaat niet', 'De kostenplaats uit het DMS bestaat niet in Exact. Maak ze aan in Exact (Stamgegevens > Kostenplaatsen).'),
+    @('Kostendrager', 'Probleem met de kostendrager (bv. verplicht of onbekend). Kijk de kostendragers na in Exact.'),
+    @('geen boekperiode', 'Er is geen boekperiode in Exact voor de datum van deze boeking. Maak het boekjaar/de periode aan in Exact.'),
+    @('[Pp]eriode .* (afgesloten|geblokkeerd)|afgesloten periode', 'De boekperiode is afgesloten in Exact. Heropen de periode of boek in een open periode.'),
+    @('niet in evenwicht|klantregel .* <> som', 'De boeking uit het DMS is niet in evenwicht (debet <> credit). Dit moet in het DMS/GDS-bestand rechtgezet worden (contact Volvo).'),
+    @('Kon het bestand niet lezen', 'Het bestand van GDS is beschadigd of onvolledig. Laat het opnieuw aanmaken in GDS (of vraag het na bij Volvo) en verwerk het dan opnieuw.'),
+    @('Postcode|postcode', 'De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
+    @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
+    @('token|aanmelding|invalid_grant|HTTP 401', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Exact Online > opnieuw aanmelden.'),
+    @('share|GDS-map niet bereikbaar|1326|1219|netwerk', 'De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
+    @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),
+    @('HTTP 5\d\d', 'Exact gaf een fout terug. Lees de melding van Exact; is ze onduidelijk, probeer later opnieuw.')
+  )
+  $uit = @(); foreach ($p in $r) { if ($m -match $p[0]) { $uit += $p[1] } }
+  if (-not $uit) { $uit = @('Onbekende fout: stuur deze melding door naar IT Partner.') }
+  ($uit | Select-Object -Unique -First 3) -join ' '
+}
+function Add-Fout([string]$Bestand, [string]$Soort, [string]$Wat, [string]$Melding) {
+  $kort = ($Melding -replace '^HTTP \d+ bij \S+ \S+: ', '').Trim()
+  $script:Fouten.Add("$(if ($Bestand) { "${Bestand}: " })$Soort $Wat`: $Melding")
+  $script:FoutObj.Add([pscustomobject]@{ Bestand = $Bestand; Dealer = $Dealer; Administratie = $Divisie; Soort = $Soort; Wat = $Wat; Melding = $kort; Uitleg = (Get-FoutUitleg $Melding) })
+}
+
+# ============================================================== OAuth (Exact Online)
+# Access token = 10 min; refresh token = 30 dagen en wordt bij ELKE vernieuwing vervangen -> meteen bewaren.
+# Exact weigert een nieuw token zolang het vorige nog geldig is: daarom het access token zelf bijhouden.
+function Read-EolKluis {
+  if (-not (Test-Path $Kluis)) { throw "Geen Exact-aanmelding voor Windows-gebruiker $env:USERNAME ($Kluis). Eenmalig: .\eol_koppeling.ps1 -Setup (als de gebruiker van de geplande taak)." }
+  Import-Clixml $Kluis
+}
+function Save-EolKluis($k) {
+  New-Item -ItemType Directory -Force (Split-Path $Kluis) | Out-Null
+  $tmp = "$Kluis.tmp"; $k | Export-Clixml $tmp; Move-Item $tmp $Kluis -Force
+}
+function Get-Plat([Security.SecureString]$s) { if ($s) { (New-Object Net.NetworkCredential('', $s)).Password } else { '' } }
+function Get-Veilig([string]$s) { if ($s) { ConvertTo-SecureString $s -AsPlainText -Force } else { $null } }
+function Nu { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+
+function Invoke-EolToken([hashtable]$Body) {
+  try { Invoke-RestMethod -Method Post -Uri "$EolUrl/api/oauth2/token" -Body $Body -ContentType 'application/x-www-form-urlencoded' -UseBasicParsing }
+  catch { throw "Token aanvragen bij Exact mislukt: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
+}
+function Save-EolTokens($k, $r) {
+  $k.RefreshToken = Get-Veilig $r.refresh_token
+  $k.AccessToken = Get-Veilig $r.access_token
+  $k.Verloopt = (Nu) + [int]$r.expires_in
+  $k.Vernieuwd = (Get-Date).ToString('s')
+  Save-EolKluis $k
+}
+function Get-EolToken([switch]$Vernieuw) {
+  if (-not $Vernieuw -and $script:EolAT -and $script:EolATtot -gt (Nu) + 30) { return $script:EolAT }
+  $k = Read-EolKluis
+  if (-not $Vernieuw -and $k.AccessToken -and $k.Verloopt -gt (Nu) + 30) { $script:EolAT = Get-Plat $k.AccessToken; $script:EolATtot = $k.Verloopt; return $script:EolAT }
+  $r = Invoke-EolToken @{ grant_type = 'refresh_token'; refresh_token = (Get-Plat $k.RefreshToken); client_id = $cfg.EolClientId; client_secret = (Get-Plat $k.ClientSecret) }
+  Save-EolTokens $k $r
+  $script:EolAT = $r.access_token; $script:EolATtot = $k.Verloopt
+  return $script:EolAT
+}
+
+# ============================================================== REST-aanroepen
+# HttpWebRequest: werkt gelijk in 5.1 en 7, geeft de foutboodschap van Exact en de rate-limit-headers.
+function Invoke-Eol([string]$Methode, [string]$Pad, $Body) {
+  $url = if ($Pad -match '^https?://') { $Pad } else { "$EolUrl/api/v1/$Divisie/$Pad" }
+  for ($poging = 1; ; $poging++) {
+    $req = [Net.HttpWebRequest]::Create($url)
+    $req.Method = $Methode; $req.Accept = 'application/json'; $req.Timeout = 180000
+    $req.Headers['Authorization'] = "Bearer $(Get-EolToken)"
+    if ($null -ne $Body) {
+      $bytes = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress))
+      $req.ContentType = 'application/json; charset=utf-8'; $req.ContentLength = $bytes.Length
+      $s = $req.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
+    }
+    $resp = $null
+    try { $resp = $req.GetResponse() }
+    catch [Net.WebException] {
+      $resp = $_.Exception.Response
+      if (-not $resp) { if ($poging -lt 3) { Start-Sleep -Seconds (15 * $poging); continue }; throw "Exact Online onbereikbaar ($url): $($_.Exception.Message)" }
+    }
+    $code = [int]$resp.StatusCode
+    $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $txt = $sr.ReadToEnd(); $sr.Close()
+    $minRest = $resp.Headers['X-RateLimit-Minutely-Remaining']; $minReset = $resp.Headers['X-RateLimit-Minutely-Reset']
+    $dagRest = $resp.Headers['X-RateLimit-Remaining']; $resp.Close()
+    if ($dagRest) { $script:DagRest = [int]$dagRest }
+    $wacht = 0
+    if ($minReset) { $wacht = [math]::Ceiling(([int64]$minReset - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000) + 1 }
+    if ($code -eq 429 -and $poging -le 5) { $w = [math]::Max(5, [math]::Min(65, $wacht)); Write-Host "  (limiet per minuut bereikt, $w s wachten)" -ForegroundColor DarkYellow; Start-Sleep -Seconds $w; continue }
+    if ($code -eq 401 -and $poging -eq 1) { $null = Get-EolToken -Vernieuw; continue }
+    # 5xx opnieuw proberen, BEHALVE een 500 met een foutboodschap van Exact: dat is een validatiefout
+    # (bv. "Ongeldige referentie: Betalingsvoorwaarde"), opnieuw proberen geeft hetzelfde en kost minuten.
+    $heeftBoodschap = $false; try { $heeftBoodschap = [bool](($txt | ConvertFrom-Json).error.message.value) } catch {}
+    if ($code -ge 500 -and $poging -le 3 -and -not ($code -eq 500 -and $heeftBoodschap)) { Start-Sleep -Seconds (10 * $poging); continue }
+    if ($minRest -and [int]$minRest -le 2 -and $wacht -gt 0) { Start-Sleep -Seconds ([math]::Min(65, $wacht)) }
+    if ($code -ge 400) {
+      $boodschap = $txt
+      try { $j = $txt | ConvertFrom-Json; if ($j.error.message.value) { $boodschap = $j.error.message.value } } catch {}
+      if ($boodschap.Length -gt 600) { $boodschap = $boodschap.Substring(0, 600) + '...' }
+      throw "HTTP $code bij $Methode $($url -replace '^https?://[^/]+', ''): $boodschap"
+    }
+    if ($txt) { return ($txt | ConvertFrom-Json) } else { return $null }
+  }
+}
+function Get-EolAlles([string]$Pad) {
+  $url = $Pad
+  do { $r = Invoke-Eol GET $url; foreach ($x in @($r.d.results)) { if ($null -ne $x) { $x } }; $url = $r.d.__next } while ($url)
+}
+function Get-EolEerste([string]$Pad) { $r = Invoke-Eol GET $Pad; @($r.d.results) | Select-Object -First 1 }
+function Esc([string]$s) { $s.Replace("'", "''") }
+function ConvertFrom-EolDatum($d) {   # "/Date(1733702400000)/" -> DateTime (UTC-datum)
+  if ($d -is [datetime]) { return $d }
+  if ("$d" -match '/Date\((-?\d+)') { return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Matches[1]).UtcDateTime }
+  if ($d) { return [datetime]::Parse("$d", $Inv) }; $null
+}
+
+# ============================================================== Setup / administraties
+function Show-Administraties {
+  $me = Get-EolEerste "$EolUrl/api/v1/current/Me?`$select=CurrentDivision,FullName,UserName"
+  Write-Host "Aangemeld als $($me.FullName) ($($me.UserName)), huidige administratie $($me.CurrentDivision)" -ForegroundColor Green
+  $lijst = @(Get-EolAlles "$EolUrl/api/v1/$($me.CurrentDivision)/system/Divisions?`$select=Code,Description")
+  if ($Json) { Out-GuiJson ([pscustomobject]@{ Naam = $me.FullName; Gebruiker = $me.UserName; Administraties = @($lijst | Sort-Object Description | ForEach-Object { [pscustomobject]@{ Code = $_.Code; Naam = $_.Description } }) }); return }
+  $lijst | Sort-Object Description | Format-Table @{n='Division (EolDivisie)';e={$_.Code}}, Description -AutoSize | Out-Host
+  foreach ($p in $Paren) {
+    $wie = if ($Meerdere) { "EolDealers $($p.Dealer) -> $($p.Divisie)" } else { "EolDivisie $($p.Divisie)" }
+    if (-not $p.Divisie) { Write-Host 'Vul de juiste code in als EolDivisie (of EolDealers) in klant.psd1.' -ForegroundColor Yellow }
+    elseif ($lijst.Code -contains $p.Divisie) { Write-Host "$wie staat in de lijst ($(@($lijst | Where-Object { $_.Code -eq $p.Divisie })[0].Description))." -ForegroundColor Green }
+    else { Write-Host "$wie staat NIET in de lijst!" -ForegroundColor Red }
+  }
+}
+if ($Setup) {
+  if (-not $cfg.EolClientId) { throw 'EolClientId ontbreekt in klant.psd1 (eigen app in het Exact App Center).' }
+  $redir = if ($cfg.EolRedirectUri) { $cfg.EolRedirectUri } else { 'http://www.volvocars.com/be' }
+  $sec = Read-Host -AsSecureString "Client secret van de Exact-app ($($cfg.EolClientId))"
+  $auth = "$EolUrl/api/oauth2/auth?client_id=$([uri]::EscapeDataString($cfg.EolClientId))&redirect_uri=$([uri]::EscapeDataString($redir))&response_type=code&force_login=1"
+  Write-Host "`n1. Open deze link (gebeurt automatisch) en meld aan met de Exact-gebruiker van $Klant; sta de app toe:" -ForegroundColor Cyan
+  Write-Host "   $auth"
+  try { Start-Process $auth } catch {}
+  Write-Host "2. De browser gaat daarna naar ${redir}?code=... (gewone Volvo-site; is code= al weg uit de adresbalk door een doorverwijzing, haal de eerste URL uit de geschiedenis, Ctrl+H)." -ForegroundColor Cyan
+  $terug = "$(Read-Host '3. Plak hier de VOLLEDIGE adresregel van die pagina (of enkel de code)')".Trim()
+  if ($terug -match '(?:^|[?&])code=([^&\s#]+)') { $codeAuth = [uri]::UnescapeDataString($Matches[1]) }
+  elseif ($terug -match '^[^\s/?&=]{30,}$') { $codeAuth = [uri]::UnescapeDataString($terug) }   # enkel de code geplakt
+  else { throw 'Geen code=... gevonden in de geplakte adresregel (pas plakken als de browser op de Volvo-site staat).' }
+  $r = Invoke-EolToken @{ grant_type = 'authorization_code'; code = $codeAuth; redirect_uri = $redir; client_id = $cfg.EolClientId; client_secret = (Get-Plat $sec) }
+  $k = [pscustomobject]@{ ClientSecret = $sec; RefreshToken = $null; AccessToken = $null; Verloopt = 0; Vernieuwd = ''; Ingesteld = (Get-Date).ToString('s'); Door = "$env:USERDOMAIN\$env:USERNAME" }
+  Save-EolTokens $k $r
+  Write-Host "Aanmelding bewaard (DPAPI) in $Kluis" -ForegroundColor Green
+  Show-Administraties
+  return
+}
+if ($SetupCode) {   # GUI: secret staat al (DPAPI) in de kluis, hier enkel de code inwisselen
+  if (-not $cfg.EolClientId) { throw 'Client ID ontbreekt.' }
+  if (-not (Test-Path $Kluis)) { throw 'Geen client secret bewaard (eerst bewaren in de GUI).' }
+  $k = Import-Clixml $Kluis
+  if (-not $k.ClientSecret) { throw 'Geen client secret bewaard (eerst bewaren in de GUI).' }
+  $redir = if ($cfg.EolRedirectUri) { $cfg.EolRedirectUri } else { 'https://www.volvocars.com/be' }
+  $terug = $SetupCode.Trim()
+  if ($terug -match '(?:^|[?&])code=([^&\s#]+)') { $codeAuth = [uri]::UnescapeDataString($Matches[1]) }
+  elseif ($terug -match '^[^\s/?&=]{30,}$') { $codeAuth = [uri]::UnescapeDataString($terug) }
+  else { throw 'Geen code=... gevonden in de geplakte adresregel.' }
+  $r = Invoke-EolToken @{ grant_type = 'authorization_code'; code = $codeAuth; redirect_uri = $redir; client_id = $cfg.EolClientId; client_secret = (Get-Plat $k.ClientSecret) }
+  $k.Ingesteld = (Get-Date).ToString('s'); $k.Door = "$env:USERDOMAIN\$env:USERNAME"
+  Save-EolTokens $k $r
+  $script:EolAT = $r.access_token; $script:EolATtot = $k.Verloopt
+  Write-Host "Aanmelding bewaard (DPAPI) in $Kluis" -ForegroundColor Green
+  $Json = $true; Show-Administraties
+  return
+}
+if ($Administraties) { Show-Administraties; return }
+if ($KlantCode) {   # alleen lezen: de klant zoals hij nu in Exact staat, in elke administratie van EolDealers
+  foreach ($p in $Paren) {
+    $Divisie = $p.Divisie
+    Write-Host "`n#### Dealer $($p.Dealer) -> administratie $Divisie" -ForegroundColor Cyan
+    $gevonden = $null
+    foreach ($c in @($KlantCode, $KlantCode.TrimStart('0')) | Select-Object -Unique) {
+      if (-not $c) { continue }
+      $gevonden = Get-EolEerste "crm/Accounts?`$filter=Code eq '$(Esc $c.PadLeft(18))'&`$select=Code,Name,Status,SearchCode,Phone,Fax,Email,VATNumber,Language,PaymentConditionSales,Blocked,IsSales,AddressLine1,AddressLine2,Postcode,City,Country,Created,Modified,ModifierFullName"
+      if ($gevonden) { break }
+    }
+    if (-not $gevonden) { Write-Host "  klant $KlantCode bestaat niet in deze administratie" -ForegroundColor Yellow; continue }
+    [pscustomobject]@{
+      Code = "$($gevonden.Code)".Trim(); Naam = $gevonden.Name; Status = $gevonden.Status; Zoekcode = $gevonden.SearchCode
+      Adres = "[$($gevonden.AddressLine1)] [$($gevonden.AddressLine2)]"; Postcode = $gevonden.Postcode; Gemeente = $gevonden.City; Land = $gevonden.Country
+      Telefoon = $gevonden.Phone; Fax = $gevonden.Fax; Email = $gevonden.Email; Btw = $gevonden.VATNumber; Taal = $gevonden.Language
+      Betaalconditie = $gevonden.PaymentConditionSales; Geblokkeerd = $gevonden.Blocked; Klant = $gevonden.IsSales
+      Aangemaakt = $(if ($gevonden.Created) { (ConvertFrom-EolDatum $gevonden.Created).ToString('dd-MM-yyyy HH:mm') })
+      Gewijzigd = $(if ($gevonden.Modified) { (ConvertFrom-EolDatum $gevonden.Modified).ToString('dd-MM-yyyy HH:mm') }); GewijzigdDoor = $gevonden.ModifierFullName
+    } | Format-List | Out-Host
+  }
+  return
+}
+if ($BtwLijst) {   # btw-codes per administratie, om EolGeenBtwCode te kiezen (code voor regels zonder btw)
+  foreach ($p in $Paren) {
+    $Divisie = $p.Divisie
+    Write-Host "`n#### Dealer $($p.Dealer) -> administratie $Divisie" -ForegroundColor Cyan
+    Get-EolAlles 'vat/VATCodes?$select=Code,Description,Type,Percentage,IsBlocked' | Sort-Object Code |
+      Format-Table @{n='Code';e={"'$($_.Code)'"}}, Description, @{n='Type';e={$_.Type}}, @{n='%';e={$_.Percentage}}, IsBlocked -AutoSize | Out-Host
+  }
+  Write-Host "Type: E = exclusief, I = inclusief, N = geen btw. Zet de code (zonder aanhalingstekens, spaties tellen mee) als EolGeenBtwCode in klant.psd1." -ForegroundColor Yellow
+  return
+}
+
+# ============================================================== Bestanden lezen
+function Get-Waarde([string]$s) { if ([string]::IsNullOrWhiteSpace($s)) { return [decimal]0 }; [decimal]::Parse($s.Trim(), [Globalization.NumberStyles]::Number, $Inv) }
+function Get-Tekst($node, [string]$xpath) { $n = $node.SelectSingleNode($xpath); if ($n) { "$($n.InnerText)".Trim() } else { '' } }
+function Get-Attr($node, [string]$xpath) { $n = $node.SelectSingleNode($xpath); if ($n) { "$($n.Value)".Trim() } else { '' } }
+# GDS-bestanden zeggen "encoding=utf-8", maar niet elk bestand is dat ook: een bestand in Windows-1250 (Pools,
+# Tsjechisch, ...) of Windows-1252 (Frans) zou dan helemaal geweigerd worden. Daarom: eerst strikt UTF-8; lukt dat niet,
+# dan de codepagina die het best past (1250 als er Centraal-Europese letters uitkomen, anders 1252), of vast via
+# EolTekenset in klant.psd1 (bv. 'windows-1250'). Wordt gemeld in de log.
+$script:PoolsEtc = [regex]'[ąćęłńśźżĄĆĘŁŃŚŹŻőűŐŰřšžťďňŘŠŽŤĎŇěůĚŮ]'
+$script:FransEtc = [regex]'[éèêëàâäçôöûùüïîÉÈÊÀÂÇÔÛÙÏÎ]'
+function Read-EolTekst([string]$pad) {
+  $b = [IO.File]::ReadAllBytes($pad)
+  $start = if ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) { 3 } else { 0 }
+  try { return (New-Object Text.UTF8Encoding($false, $true)).GetString($b, $start, $b.Length - $start) } catch {}
+  $naam = Split-Path $pad -Leaf
+  if ($cfg.EolTekenset) { $enc = [Text.Encoding]::GetEncoding("$($cfg.EolTekenset)") }
+  else {
+    $t1250 = [Text.Encoding]::GetEncoding(1250).GetString($b, $start, $b.Length - $start)
+    $t1252 = [Text.Encoding]::GetEncoding(1252).GetString($b, $start, $b.Length - $start)
+    $s1250 = $script:PoolsEtc.Matches($t1250).Count + $script:FransEtc.Matches($t1250).Count
+    $s1252 = $script:FransEtc.Matches($t1252).Count
+    $enc = if ($s1250 -gt $s1252) { [Text.Encoding]::GetEncoding(1250) } else { [Text.Encoding]::GetEncoding(1252) }
+  }
+  Write-Host "  let op: $naam is geen geldige UTF-8; gelezen als $($enc.WebName)" -ForegroundColor DarkYellow
+  $enc.GetString($b, $start, $b.Length - $start)
+}
+function Read-EolXml([string]$pad) {
+  $t = Read-EolTekst $pad
+  $t = $t -replace '^\s*<\?xml[^>]*\?>', ''   # de (eventueel verkeerde) encoding-verklaring doet niet meer mee
+  $x = New-Object Xml.XmlDocument; $x.PreserveWhitespace = $false
+  try { $x.LoadXml($t) } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; throw "geen geldig XML-bestand ($($e.Message))" }
+  $x
+}
+
+function Read-AccBestand([string]$pad) {
+  $x = Read-EolXml $pad
+  foreach ($a in $x.SelectNodes('/eExact/Accounts/Account')) {
+    $adr = $a.SelectSingleNode("Address[@type='VIS']"); if (-not $adr) { $adr = $a.SelectSingleNode('Address') }
+    $o = [ordered]@{
+      Code = Get-Attr $a '@code'; Name = Get-Tekst $a 'Name'; Status = Get-Attr $a '@status'; SearchCode = Get-Attr $a '@searchcode'
+      Phone = Get-Tekst $a 'Phone'; Fax = Get-Tekst $a 'Fax'; Language = Get-Attr $a 'Language/@code'
+      Blocked = (Get-Tekst $a 'IsBlocked') -eq '1'; IsSales = (Get-Tekst $a 'IsSales') -eq '1'
+      IsSupplier = ((Get-Tekst $a 'IsSupplier') -eq '1') -or ((Get-Tekst $a 'IsPurchase') -eq '1')
+      VATNumber = Get-Tekst $a 'VATNumber'; PaymentConditionSales = Get-Attr $a 'SalesPaymentCondition/@code' }
+    if ($adr) { $o.AddressLine1 = Get-Tekst $adr 'AddressLine1'; $o.AddressLine2 = Get-Tekst $adr 'AddressLine2'; $o.AddressLine3 = Get-Tekst $adr 'AddressLine3'
+                $o.Postcode = Get-Tekst $adr 'PostalCode'; $o.City = Get-Tekst $adr 'City'; $o.Country = Get-Attr $adr 'Country/@code' }
+    [pscustomobject]$o
+  }
+}
+
+function Read-MutBestand([string]$pad) {
+  $x = Read-EolXml $pad
+  foreach ($t in $x.SelectNodes('/eExact/GLTransactions/GLTransaction')) {
+    $regels = foreach ($l in $t.SelectNodes('GLTransactionLine')) {
+      $fa = $l.SelectSingleNode('ForeignAmount')
+      [pscustomobject]@{
+        Lijn = [int](Get-Attr $l '@line'); Datum = Get-Tekst $l 'Date'; GL = Get-Attr $l 'GLAccount/@code'; Omschrijving = Get-Tekst $l 'Description'
+        Vervaldag = Get-Tekst $l 'DueDate'; Klant = Get-Attr $l 'Account/@code'; Order = Get-Tekst $l 'References/Ordernumber'
+        Kostenplaats = Get-Attr $l 'Costcenter/@code'; Kostendrager = Get-Attr $l 'Costunit/@code'; KdOmschrijving = Get-Tekst $l 'Costunit/Description'
+        Aantal = Get-Tekst $l 'Quantity'; Munt = Get-Attr $fa 'Currency/@code'; Bedrag = Get-Waarde (Get-Tekst $fa 'Value'); Koers = Get-Tekst $fa 'Rate'
+        Btw = Get-Attr $fa 'VAT/@code'; BtwBasis = Get-Waarde (Get-Tekst $fa 'VATBaseAmount'); BtwBedrag = Get-Waarde (Get-Tekst $fa 'VATAmount'); HeeftBtw = [bool]$fa.SelectSingleNode('VAT') }
+    }
+    [pscustomobject]@{
+      Boekstuk = [int](Get-Attr $t '@entry'); Soort = [int](Get-Attr $t 'TransactionType/@number'); Dagboek = Get-Attr $t 'Journal/@code'
+      Betaalconditie = Get-Attr $t 'PaymentCondition/@code'; Datum = Get-Tekst $t 'Date'; Regels = @($regels | Sort-Object Lijn) }
+  }
+}
+
+# Controle van één boeking (zonder Exact). Geeft een lijst met problemen terug (leeg = OK).
+function Test-Boeking($t) {
+  $p = @()
+  if (@(20, 21, 90) -notcontains $t.Soort) { $p += "onbekend transactietype $($t.Soort)" }
+  if (-not $t.Dagboek) { $p += 'geen dagboek' }
+  if (-not $t.Regels.Count) { $p += 'geen regels' }
+  foreach ($r in $t.Regels) { if ($r.Munt -and $r.Munt -ne 'EUR') { $p += "lijn $($r.Lijn): munt $($r.Munt) (enkel EUR voorzien)" } }
+  if ($t.Soort -in 20, 21) {
+    $kop = @($t.Regels | Where-Object { $_.Klant })
+    if ($kop.Count -ne 1) { $p += "verwacht 1 klantregel, gevonden $($kop.Count)" }
+    else {
+      $rest = @($t.Regels | Where-Object { -not $_.Klant })
+      $som = [decimal]0; foreach ($r in $rest) { $som += $r.Bedrag + $r.BtwBedrag }
+      if ([math]::Abs($som + $kop[0].Bedrag) -gt 0.01) { $p += "klantregel $($kop[0].Bedrag) <> som omzet+btw $(-$som)" }
+    }
+  } else {
+    $som = [decimal]0; foreach ($r in $t.Regels) { $som += $r.Bedrag + $(if ($r.HeeftBtw) { $r.BtwBedrag } else { 0 }) }
+    if ([math]::Abs($som) -gt 0.01) { $p += "boeking niet in evenwicht (saldo $som)" }
+  }
+  $p
+}
+
+# ============================================================== Opzoektabellen in Exact
+function Get-Opzoek([switch]$Volledig) {
+  # Klanten (ACC) hebben enkel de betalingscondities nodig; grootboek, dagboeken, btw, kostenplaatsen en perioden
+  # enkel als er boekingen (MUT) zijn. Scheelt tientallen API-aanroepen per administratie.
+  Write-Host 'Opzoektabellen ophalen uit Exact...'
+  $script:Betaalcondities = @{}; foreach ($c in Get-EolAlles 'cashflow/PaymentConditions?$select=Code') { $script:Betaalcondities["$($c.Code)".Trim()] = "$($c.Code)" }
+  $script:Klanten = @{}
+  $script:Kostendragers = New-Object 'Collections.Generic.HashSet[string]'
+  if (Test-Path $KdCache) { foreach ($c in Get-Content $KdCache) { if ($c) { [void]$script:Kostendragers.Add($c) } } }
+  Get-KlantenBulk
+  if (-not $Volledig) { $script:GL = @{}; $script:Dagboeken = @{}; $script:DagboekBtw = @{}; $script:BtwCodes = @{}; $script:Kostenplaatsen = @{}; $script:Perioden = @()
+    Write-Host "  $($script:Betaalcondities.Count) betalingscondities$(if ($script:KlantInfo) { ", $($script:KlantInfo.Count) klanten" }) (enkel klanten: de rest is niet nodig)"; return }
+  $script:GL = @{}; foreach ($g in Get-EolAlles 'financial/GLAccounts?$select=ID,Code') { $script:GL["$($g.Code)".Trim()] = $g.ID }
+  $script:Dagboeken = @{}; $script:DagboekBtw = @{}; foreach ($j in Get-EolAlles 'financial/Journals?$select=Code,Type,AllowVAT') { $script:Dagboeken["$($j.Code)".Trim()] = $j.Type; $script:DagboekBtw["$($j.Code)".Trim()] = [bool]$j.AllowVAT }
+  # Geblokkeerde btw-codes tellen niet mee (Exact weigert ze toch). EolGeenBtwCode = één code of @{ '<dealer>' = '<code>' }.
+  $script:BtwCodes = @{}; $script:GeenBtw = $null; $script:GeenBtwOms = ''; $oms = @{}
+  foreach ($v in Get-EolAlles 'vat/VATCodes?$select=Code,Type,Description,IsBlocked') {
+    if ($v.IsBlocked -eq $true) { continue }
+    $script:BtwCodes["$($v.Code)".Trim()] = "$($v.Code)"; $oms["$($v.Code)".Trim()] = $v.Description
+    if (-not $script:GeenBtw -and $v.Type -eq 'N') { $script:GeenBtw = "$($v.Code)"; $script:GeenBtwOms = $v.Description }
+  }
+  $gb = if ($cfg.EolGeenBtwCode -is [hashtable]) { $cfg.EolGeenBtwCode[$Dealer] } else { $cfg.EolGeenBtwCode }
+  if ($gb) {
+    $script:GeenBtw = $script:BtwCodes["$gb".Trim()]; $script:GeenBtwOms = $oms["$gb".Trim()]
+    if (-not $script:GeenBtw) { Write-Host "  LET OP: EolGeenBtwCode '$gb' bestaat niet of is geblokkeerd in administratie $Divisie -> regels zonder btw geven een fout" -ForegroundColor Yellow }
+  }
+  Write-Host "  btw-code voor regels zonder btw (bv. afronding 756000): $(if ($script:GeenBtw) { "'$($script:GeenBtw.Trim())' $($script:GeenBtwOms)" } else { 'GEEN (zet EolGeenBtwCode in klant.psd1; zie -BtwLijst)' })"
+  $script:Kostenplaatsen = @{}; foreach ($c in Get-EolAlles 'hrm/Costcenters?$select=Code') { $script:Kostenplaatsen["$($c.Code)".Trim()] = "$($c.Code)" }
+  $script:Perioden = @(Get-EolAlles 'financial/FinancialPeriods?$select=FinYear,FinPeriod,StartDate,EndDate' | ForEach-Object {
+    [pscustomobject]@{ Jaar = $_.FinYear; Periode = $_.FinPeriod; Van = (ConvertFrom-EolDatum $_.StartDate).Date; Tot = (ConvertFrom-EolDatum $_.EndDate).Date } })
+  Write-Host "  $($script:GL.Count) grootboekrekeningen, $($script:Dagboeken.Count) dagboeken, $($script:BtwCodes.Count) btw-codes, $($script:Kostenplaatsen.Count) kostenplaatsen, $($script:Betaalcondities.Count) betalingscondities, $($script:Perioden.Count) perioden$(if ($script:KlantInfo) { ", $($script:KlantInfo.Count) klanten" })"
+}
+# Alle klanten van de administratie in één keer (bulk-API: 1000 per aanroep) in plaats van één opzoeking per klant.
+# Lukt dat niet, dan valt Find-Klant terug op opzoeken per klant (zoals vroeger).
+$KlantVelden = 'Name','Phone','Fax','Blocked','IsSales','IsSupplier','VATNumber','AddressLine1','AddressLine2','AddressLine3','Postcode','City','Country','Status','SearchCode','Language','PaymentConditionSales'
+function Get-KlantenBulk {
+  $script:KlantInfo = $null
+  try {
+    $info = @{}
+    foreach ($a in Get-EolAlles "bulk/CRM/Accounts?`$select=ID,Code,$($KlantVelden -join ',')") {
+      $c = "$($a.Code)".Trim(); if (-not $c) { continue }
+      $info[$c] = $a; $kort = $c.TrimStart('0'); if ($kort -and -not $info.ContainsKey($kort)) { $info[$kort] = $a }
+    }
+    $script:KlantInfo = $info
+  } catch { Write-Host "  (klanten in bulk ophalen lukte niet, ik zoek ze een voor een op: $($_.Exception.Message))" -ForegroundColor DarkYellow }
+}
+# Zelfde gegevens als in Exact? Dan hoeft de klant niet opnieuw bijgewerkt te worden.
+function Test-KlantGelijk($body, $bestaand) {
+  if (-not $bestaand) { return $false }
+  foreach ($k in $body.Keys) {
+    $n = $body[$k]; $o = $bestaand.$k
+    if ($n -is [bool] -or $o -is [bool]) { if ([bool]$n -ne [bool]$o) { return $false }; continue }
+    if ("$n".Trim() -cne "$o".Trim()) { return $false }
+  }
+  $true
+}
+function Get-Periode([datetime]$d) {
+  if ($Offline) { return [pscustomobject]@{ Jaar = $d.Year; Periode = $d.Month } }
+  $p = @($script:Perioden | Where-Object { $d.Date -ge $_.Van -and $d.Date -le $_.Tot }) | Select-Object -First 1
+  if (-not $p) { throw "geen boekperiode in Exact voor $($d.ToString('dd-MM-yyyy'))" }; $p
+}
+function Set-OfflineCodes($t) {
+  if ($null -eq $script:GL) { $script:GL = @{}; $script:BtwCodes = @{}; $script:Kostenplaatsen = @{}; $script:Betaalcondities = @{}; $script:DagboekBtw = @{}; $script:GeenBtw = '<geen-btw>' }
+  if ($t.Betaalconditie) { $script:Betaalcondities[$t.Betaalconditie] = $t.Betaalconditie }
+  foreach ($r in $t.Regels) { $script:GL[$r.GL] = "<GL $($r.GL)>"; if ($r.Btw) { $script:BtwCodes[$r.Btw] = $r.Btw }; if ($r.Kostenplaats) { $script:Kostenplaatsen[$r.Kostenplaats] = $r.Kostenplaats } }
+}
+$script:GL = $null; $script:OfflineJson = New-Object Collections.Generic.List[object]; $script:ProefJson = New-Object Collections.Generic.List[object]
+$script:Resultaat = New-Object Collections.Generic.List[object]
+# Klantcode: Exact bewaart codes rechts uitgelijnd op 18 tekens. Probeer de code zoals ze is en zonder voorloopnullen.
+function Find-Klant([string]$code) {
+  if ($Offline) { return "<klant $code>" }
+  if ($script:Klanten.ContainsKey($code)) { return $script:Klanten[$code] }
+  if ($null -ne $script:KlantInfo) {   # alle klanten zijn al opgehaald: niet gevonden = bestaat niet
+    $a = $script:KlantInfo[$code.Trim()]; if (-not $a -and $code.TrimStart('0')) { $a = $script:KlantInfo[$code.TrimStart('0')] }
+    if ($a) { $script:Klanten[$code] = $a.ID; return $a.ID }
+    return $null
+  }
+  $id = $null
+  foreach ($c in @($code, $code.TrimStart('0')) | Select-Object -Unique) {
+    if (-not $c) { continue }
+    $r = Get-EolEerste "crm/Accounts?`$filter=Code eq '$(Esc $c.PadLeft(18))'&`$select=ID,Code"
+    if ($r) { $id = $r.ID; break }
+  }
+  if ($id) { $script:Klanten[$code] = $id }
+  return $id
+}
+function Confirm-Kostendrager([string]$code, [string]$oms) {
+  if (-not $code -or $Offline -or $script:Kostendragers.Contains($code)) { return }
+  $r = Get-EolEerste "hrm/Costunits?`$filter=Code eq '$(Esc $code)'&`$select=ID"
+  if (-not $r) {
+    if ($Proef) { Write-Host "  (proef) kostendrager $code '$oms' zou aangemaakt worden"; [void]$script:Kostendragers.Add($code); return }
+    $null = Invoke-Eol POST 'hrm/Costunits' @{ Code = $code; Description = $(if ($oms) { $oms } else { $code }) }
+    Write-Host "  kostendrager aangemaakt: $code $oms"
+  }
+  [void]$script:Kostendragers.Add($code); Add-Content -Path $KdCache -Value $code -Encoding UTF8
+}
+
+# ============================================================== Register (wat is al geboekt)
+$script:Geboekt = @{}
+if (Test-Path $Register) { foreach ($r in Import-Csv $Register) { $script:Geboekt["$($r.Soort)|$($r.Sleutel)"] = $r } }
+function Add-Register([string]$soort, [string]$sleutel, [string]$id, [string]$bestand, [string]$hoe) {
+  $r = [pscustomobject]@{ Tijd = (Get-Date).ToString('s'); Soort = $soort; Sleutel = $sleutel; ExactId = $id; Bestand = $bestand; Resultaat = $hoe }
+  $r | Export-Csv -Path $Register -Append -NoTypeInformation -Encoding UTF8
+  $script:Geboekt["$soort|$sleutel"] = $r
+}
+
+# ============================================================== Verwerken
+function Get-AccountBody($a) {
+  $b = [ordered]@{ Name = $a.Name; Phone = $a.Phone; Fax = $a.Fax; Blocked = $a.Blocked; IsSales = $a.IsSales; VATNumber = $a.VATNumber
+                   AddressLine1 = $a.AddressLine1; AddressLine2 = $a.AddressLine2; AddressLine3 = $a.AddressLine3; Postcode = $a.Postcode; City = $a.City; Country = $a.Country }
+  if ($a.IsSupplier) { $b.IsSupplier = $true }
+  if ($a.Status) { $b.Status = $a.Status }
+  if ($a.SearchCode) { $b.SearchCode = $a.SearchCode }
+  if ($a.Language) { $b.Language = $a.Language }
+  if ($a.PaymentConditionSales) { $b.PaymentConditionSales = $a.PaymentConditionSales }
+  $b
+}
+function Invoke-AccBestand($f) {
+  $fout = 0; $n = 0
+  foreach ($a in @(Read-AccBestand $f.FullName)) {
+    $n++
+    try {
+      if (-not $a.Code -or -not $a.Name) { throw 'code of naam ontbreekt' }
+      if ($Offline) { continue }
+      if ($a.PaymentConditionSales) {   # vooraf nakijken: duidelijke fout zonder aanroep (Exact zegt enkel "Ongeldige referentie")
+        if (-not $script:Betaalcondities.ContainsKey("$($a.PaymentConditionSales)".Trim())) { throw "betalingsvoorwaarde '$($a.PaymentConditionSales)' bestaat niet in Exact (administratie $Divisie)" }
+        $a.PaymentConditionSales = $script:Betaalcondities["$($a.PaymentConditionSales)".Trim()]
+      }
+      $body = Get-AccountBody $a
+      $id = Find-Klant $a.Code
+      $bestaand = $null
+      if ($id -and $script:KlantInfo) { $bestaand = $script:KlantInfo[$a.Code.Trim()]; if (-not $bestaand -and $a.Code.TrimStart('0')) { $bestaand = $script:KlantInfo[$a.Code.TrimStart('0')] } }
+      $gelijk = $id -and (Test-KlantGelijk $body $bestaand)
+      if ($Proef) { Write-Host "  (proef) klant $($a.Code) $($a.Name): $(if ($gelijk) { 'ongewijzigd' } elseif ($id) { 'bijwerken' } else { 'NIEUW aanmaken' })"; if (-not $id) { $script:Klanten[$a.Code] = "<nieuw $($a.Code)>" }; continue }
+      if ($gelijk) { Write-Host "  klant $($a.Code) $($a.Name): ongewijzigd" -ForegroundColor DarkGray; continue }
+      if ($id) { $null = Invoke-Eol PUT "crm/Accounts(guid'$id')" $body; $hoe = 'bijgewerkt'
+        if ($bestaand) { foreach ($k in $body.Keys) { try { $bestaand.$k = $body[$k] } catch {} } } }
+      else { $body.Code = $a.Code; $r = Invoke-Eol POST 'crm/Accounts' $body; $id = $r.d.ID; $script:Klanten[$a.Code] = $id; $hoe = 'aangemaakt'
+        if ($null -ne $script:KlantInfo) { $nw = [pscustomobject]$body; $nw | Add-Member ID $id -Force; $script:KlantInfo[$a.Code.Trim()] = $nw } }
+      Add-Register 'Klant' "$Voor$($a.Code)" $id $f.Name $hoe
+      Write-Host "  klant $($a.Code) $($a.Name): $hoe"
+    } catch { $fout++; Add-Fout $f.Name "Klant" "$($a.Code) $($a.Name)" $_.Exception.Message; Write-Host "  FOUT klant $($a.Code): $($_.Exception.Message)" -ForegroundColor Red }
+  }
+  Write-Host "  $n klanten, $fout fout(en)"
+  return $fout
+}
+
+function Get-VerkoopBody($t) {
+  $kop = @($t.Regels | Where-Object { $_.Klant })[0]
+  $klantId = Find-Klant $kop.Klant
+  if (-not $klantId) { throw "klant $($kop.Klant) bestaat niet in Exact (nog niet aangemaakt via een ACC-bestand?)" }
+  $lijnen = New-Object Collections.Generic.List[object]
+  foreach ($r in @($t.Regels | Where-Object { -not $_.Klant })) {
+    if (-not $script:GL.ContainsKey($r.GL)) { throw "grootboekrekening $($r.GL) bestaat niet in Exact" }
+    if ($r.HeeftBtw) { if (-not $script:BtwCodes.ContainsKey($r.Btw)) { throw "btw-code '$($r.Btw)' bestaat niet in Exact" }; $btw = $script:BtwCodes[$r.Btw] }
+    else { if (-not $script:GeenBtw) { throw "lijn $($r.Lijn) ($($r.GL)) heeft geen btw; geen btw-code zonder btw gekend (EolGeenBtwCode in klant.psd1)" }; $btw = $script:GeenBtw }
+    # Zonder btw-code zou Exact de standaard-btw van de rekening gebruiken -> altijd expliciet meegeven.
+    # GDS: debet positief (factuur: omzet negatief). Exact SalesEntryLines: omzet excl. btw positief op een factuur, negatief op een creditnota.
+    $l = [ordered]@{ GLAccount = $script:GL[$r.GL]; AmountFC = -$r.Bedrag; VATCode = $btw; VATAmountFC = -$r.BtwBedrag; Description = $r.Omschrijving }
+    if ($r.Kostenplaats) { if (-not $script:Kostenplaatsen.ContainsKey($r.Kostenplaats)) { throw "kostenplaats $($r.Kostenplaats) bestaat niet in Exact" }; $l.CostCenter = $script:Kostenplaatsen[$r.Kostenplaats] }
+    if ($r.Kostendrager) { Confirm-Kostendrager $r.Kostendrager $r.KdOmschrijving; $l.CostUnit = $r.Kostendrager }
+    if ($r.Aantal) { $l.Quantity = [double]::Parse($r.Aantal, $Inv) }
+    $lijnen.Add($l)
+  }
+  $b = [ordered]@{ Journal = $t.Dagboek; Customer = $klantId; EntryNumber = $t.Boekstuk; Type = $t.Soort; EntryDate = $t.Datum; Currency = 'EUR'
+                   Description = $kop.Omschrijving; SalesEntryLines = $lijnen.ToArray() }
+  if ($kop.Order) { $b.YourRef = $kop.Order }
+  if ($kop.Vervaldag) { $b.DueDate = $kop.Vervaldag }
+  if ($t.Betaalconditie) { if (-not $script:Betaalcondities.ContainsKey($t.Betaalconditie)) { throw "betalingsconditie $($t.Betaalconditie) bestaat niet in Exact" }; $b.PaymentCondition = $script:Betaalcondities[$t.Betaalconditie] }
+  $b
+}
+function Get-MemoriaalBody($t) {
+  $d = [datetime]::ParseExact($t.Datum, 'yyyy-MM-dd', $Inv); $per = Get-Periode $d
+  $lijnen = New-Object Collections.Generic.List[object]
+  foreach ($r in $t.Regels) {
+    if (-not $script:GL.ContainsKey($r.GL)) { throw "grootboekrekening $($r.GL) bestaat niet in Exact" }
+    $l = [ordered]@{ GLAccount = $script:GL[$r.GL]; AmountFC = $r.Bedrag; Date = $(if ($r.Datum) { $r.Datum } else { $t.Datum }); Description = $r.Omschrijving }
+    if ($r.HeeftBtw) { if (-not $script:BtwCodes.ContainsKey($r.Btw)) { throw "btw-code '$($r.Btw)' bestaat niet in Exact" }; $l.VATCode = $script:BtwCodes[$r.Btw]; $l.AmountVATFC = $r.BtwBedrag }
+    elseif ($script:DagboekBtw[$t.Dagboek]) { if (-not $script:GeenBtw) { throw "dagboek $($t.Dagboek) rekent btw en lijn $($r.Lijn) heeft er geen; geen btw-code zonder btw gekend (EolGeenBtwCode)" }; $l.VATCode = $script:GeenBtw }
+    if ($r.Kostenplaats) { if (-not $script:Kostenplaatsen.ContainsKey($r.Kostenplaats)) { throw "kostenplaats $($r.Kostenplaats) bestaat niet in Exact" }; $l.CostCenter = $script:Kostenplaatsen[$r.Kostenplaats] }
+    if ($r.Kostendrager) { Confirm-Kostendrager $r.Kostendrager $r.KdOmschrijving; $l.CostUnit = $r.Kostendrager }
+    if ($r.Klant) { $kid = Find-Klant $r.Klant; if (-not $kid) { throw "klant $($r.Klant) bestaat niet in Exact" }; $l.Account = $kid }
+    if ($r.Aantal) { $l.Quantity = [double]::Parse($r.Aantal, $Inv) }
+    $lijnen.Add($l)
+  }
+  [ordered]@{ JournalCode = $t.Dagboek; EntryNumber = $t.Boekstuk; FinancialYear = $per.Jaar; FinancialPeriod = $per.Periode; Currency = 'EUR'; GeneralJournalEntryLines = $lijnen.ToArray() }
+}
+# Bestaat dit boekstuk (dagboek + nummer, zelfde jaar) al in Exact? -> EntryID of $null
+function Find-Boeking($t) {
+  $jaar = $t.Datum.Substring(0, 4)
+  if ($t.Soort -in 20, 21) { $lijst = @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,EntryDate") ; $veld = 'EntryDate' }
+  else { $lijst = @(Get-EolAlles "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,FinancialYear") ; $veld = 'FinancialYear' }
+  foreach ($e in $lijst) {
+    $j = if ($veld -eq 'EntryDate') { (ConvertFrom-EolDatum $e.EntryDate).Year } else { $e.FinancialYear }
+    if ("$j" -eq $jaar) { return $e.EntryID }
+  }
+  $null
+}
+function Invoke-MutBestand($f) {
+  $fout = 0; $n = 0; $nieuw = 0; $al = 0
+  foreach ($t in @(Read-MutBestand $f.FullName)) {
+    $n++; $sleutel = "$Voor$($t.Dagboek)-$($t.Boekstuk)-$($t.Datum.Substring(0,4))"
+    $soortNaam = if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }
+    try {
+      # Al geboekt bij een vorige run (bv. bestand dat bleef staan door een fout op een andere boeking): stil overslaan,
+      # nog vóór de controle, zodat het nooit een fout geeft.
+      if (-not $Offline -and $script:Geboekt.ContainsKey("$soortNaam|$sleutel")) { $al++; continue }
+      $p = @(Test-Boeking $t); if ($p.Count) { throw ($p -join '; ') }
+      if ($Offline) {   # body opbouwen met fictieve Exact-id's, zodat je kan zien wat er verstuurd zou worden
+        Set-OfflineCodes $t
+        $body = if ($soortNaam -eq 'Verkoop') { Get-VerkoopBody $t } else { Get-MemoriaalBody $t }
+        $script:OfflineJson.Add([pscustomobject]@{ Bestand = $f.Name; Soort = $soortNaam; Sleutel = $sleutel; Body = $body }); $nieuw++; continue }
+      $body = if ($soortNaam -eq 'Verkoop') { Get-VerkoopBody $t } else { Get-MemoriaalBody $t }
+      $bestaand = Find-Boeking $t
+      if ($bestaand) {
+        $al++
+        if (-not $Proef) { Add-Register $soortNaam $sleutel $bestaand $f.Name 'stond al in Exact' }
+        Write-Host "  $soortNaam $sleutel stond al in Exact"; continue
+      }
+      if ($Proef) {
+        if ($n -le 2 -or $nieuw -eq 0) { Write-Host "  (proef) $soortNaam ${sleutel}:`n$(($body | ConvertTo-Json -Depth 6))" -ForegroundColor DarkGray }
+        $script:ProefJson.Add([pscustomobject]@{ Bestand = $f.Name; Dealer = $Dealer; Administratie = $Divisie; Soort = $soortNaam; Sleutel = $sleutel; Datum = $t.Datum; Dagboek = $t.Dagboek; Body = $body })
+        $nieuw++; continue
+      }
+      $r = if ($soortNaam -eq 'Verkoop') { Invoke-Eol POST 'salesentry/SalesEntries' $body } else { Invoke-Eol POST 'generaljournalentry/GeneralJournalEntries' $body }
+      Add-Register $soortNaam $sleutel $r.d.EntryID $f.Name 'geboekt'
+      $nieuw++; Write-Host "  $soortNaam $sleutel geboekt"
+    } catch { $fout++; Add-Fout $f.Name $soortNaam "$sleutel (type $($t.Soort))" $_.Exception.Message; Write-Host "  FOUT $soortNaam ${sleutel}: $($_.Exception.Message)" -ForegroundColor Red }
+    if ($script:DagRest -and $script:DagRest -lt 100) { Add-Fout $f.Name "Algemeen" "" "Daglimiet van de Exact API bijna bereikt (nog $($script:DagRest)); gestopt, de rest volgt morgen."; $fout++; break }
+  }
+  Write-Host "  $n boekingen: $nieuw $(if ($Proef -or $Offline) { 'te boeken' } else { 'geboekt' }), $al stonden al, $fout fout(en)"
+  return $fout
+}
+function Move-Verwerkt($f) {
+  $doel = Join-Path $bron 'Proceeded'
+  if (-not (Test-Path -LiteralPath $doel)) { New-Item -ItemType Directory $doel | Out-Null }
+  $naar = Join-Path $doel $f.Name
+  if (Test-Path -LiteralPath $naar) { $naar = Join-Path $doel ("{0}_{1:yyyyMMddHHmmss}{2}" -f $f.BaseName, (Get-Date), $f.Extension) }
+  Move-Item -LiteralPath $f.FullName -Destination $naar
+  Write-Host "  -> verplaatst naar $naar" -ForegroundColor Green
+}
+
+# ============================================================== Kredietcontrole (Exact -> GDS)
+# Formaat afgeleid uit de oude EOLVolvoTrucks-tool (eExact: Account + CreditLine + OutstandingItems). Te bevestigen door Volvo.
+function Export-Krediet {
+  $doelMap = "$($cfg.EolKredietMap)"; if (-not $doelMap) { Write-Host 'Kredietcontrole: EolKredietMap niet ingevuld, overgeslagen.'; return }
+  $staat = Join-Path $root "archief\eol_krediet_laatste$(if ($Meerdere) { "-$Dealer" }).txt"
+  if (-not $Krediet) {
+    $uur = if ($cfg.EolKredietUur -ne $null) { [int]$cfg.EolKredietUur } else { 6 }
+    if ((Get-Date).Hour -lt $uur) { return }
+    if ((Test-Path $staat) -and (Get-Content $staat -Raw).Trim() -eq (Get-Date -Format 'yyyy-MM-dd')) { return }
+  }
+  $script:Stap = 'Kredietcontrole-export'
+  Write-Host "`n== Kredietcontrole: openstaande posten naar $doelMap" -ForegroundColor Cyan
+  $posten = @(Get-EolAlles 'read/financial/ReceivablesList?$select=AccountId,AccountCode,AccountName,Amount,CurrencyCode,Description,DueDate,InvoiceDate,EntryNumber,InvoiceNumber,YourRef')
+  $klanten = @{}; foreach ($a in Get-EolAlles "crm/Accounts?`$filter=IsSales eq true&`$select=ID,Code,Name,Status,SearchCode,CreditLineSales") { $klanten["$($a.ID)"] = $a }
+  $x = New-Object Xml.XmlDocument
+  $null = $x.AppendChild($x.CreateXmlDeclaration('1.0', 'utf-8', $null))
+  $e = $x.CreateElement('eExact'); $null = $x.AppendChild($e)
+  $xsi = 'http://www.w3.org/2001/XMLSchema-instance'
+  $at = $x.CreateAttribute('xsi', 'noNamespaceSchemaLocation', $xsi); $at.Value = 'eExact-XML.xsd'; $null = $e.Attributes.Append($at)
+  $acc = $x.CreateElement('Accounts'); $null = $e.AppendChild($acc)
+  function El($ouder, [string]$naam, [string]$tekst) { $n = $x.CreateElement($naam); if ($tekst) { $n.InnerText = $tekst }; $null = $ouder.AppendChild($n); $n }
+  function Bedrag($v) { ([decimal]$v).ToString('0.00', $Inv) }
+  foreach ($g in ($posten | Group-Object AccountId)) {
+    $k = $klanten[$g.Name]; $eerste = $g.Group[0]
+    $a = $x.CreateElement('Account'); $null = $acc.AppendChild($a)
+    $a.SetAttribute('code', "$($eerste.AccountCode)".Trim()); $a.SetAttribute('searchcode', "$($k.SearchCode)".Trim()); $a.SetAttribute('status', "$($k.Status)")
+    $null = El $a 'Name' "$($eerste.AccountName)"
+    $null = El $a 'CreditLine' $(if ($k -and $k.CreditLineSales) { Bedrag $k.CreditLineSales } else { '0.00' })
+    $oi = El $a 'OutstandingItems' $null
+    foreach ($p in $g.Group) {
+      $i = El $oi 'OutstandingItem' $null; $i.SetAttribute('number', "$(if ($p.InvoiceNumber) { $p.InvoiceNumber } else { $p.EntryNumber })")
+      $null = El $i 'YourRef' "$($p.YourRef)"; $null = El $i 'Description' "$($p.Description)"
+      $null = El $i 'InvoiceDate' $(if ($p.InvoiceDate) { (ConvertFrom-EolDatum $p.InvoiceDate).ToString('yyyy-MM-dd') } else { '' })
+      $null = El $i 'DueDate' $(if ($p.DueDate) { (ConvertFrom-EolDatum $p.DueDate).ToString('yyyy-MM-dd') } else { '' })
+      $c = El $i 'Currency' $null; $c.SetAttribute('code', "$($p.CurrencyCode)")
+      $null = El $i 'OutstandingAmtFC' (Bedrag $p.Amount); $null = El $i 'OutstandingAmtDC' (Bedrag $p.Amount)
+    }
+  }
+  $naam = "CRE_$($Dealer)_01_$(Get-Date -Format 'yyyyMMdd_HHmmss').XML"
+  if ($Proef) { $pad = Join-Path $root "werk\$naam"; $x.Save($pad); Write-Host "  (proef) $($posten.Count) posten van $(@($posten | Group-Object AccountId).Count) klanten -> $pad (niet naar GDS)"; return }
+  if (-not (Test-Path -LiteralPath $doelMap)) { New-Item -ItemType Directory $doelMap | Out-Null }
+  $tmp = Join-Path $doelMap "$naam.tmp"; $x.Save($tmp); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $naam)
+  Set-Content -Path $staat -Value (Get-Date -Format 'yyyy-MM-dd')
+  Write-Host "  $($posten.Count) openstaande posten van $(@($posten | Group-Object AccountId).Count) klanten -> $naam" -ForegroundColor Green
+}
+
+# ============================================================== Foutmail (enkel -Taak)
+function Send-EolFoutmail([string]$titel, [string]$samenvatting, [string[]]$acties) {
+  if (-not $Taak) { return }
+  $staat = Join-Path $root 'archief\eol_foutmail.txt'
+  if ((Test-Path $staat) -and ((Get-Item $staat).LastWriteTime -gt (Get-Date).AddHours(-4))) { Write-Host '(foutmail al verstuurd in de laatste 4 uur: geen nieuwe)'; return }
+  $staart = ''; try { Stop-Transcript | Out-Null } catch {}; try { $staart = (Get-Content $log -Tail 40) -join "`r`n" } catch {}
+  $g = [ordered]@{ Server = $env:COMPUTERNAME; Taak = 'Exact Online-koppeling GDS (eol_koppeling.ps1)'; Stap = $script:Stap; Account = "$env:USERDOMAIN\$env:USERNAME"
+                   'GDS-map' = $bron; 'Exact administratie' = (($Paren | ForEach-Object { "$($_.Dealer)=$($_.Divisie)" }) -join ', '); Gestart = $script:Begin.ToString('dd-MM-yyyy HH:mm:ss'); Log = $log }
+  $html = New-DmsMeldingHtml -Soort Fout -Titel $titel -Samenvatting $samenvatting -Gegevens $g -Acties $acties `
+    -TabelTitel 'Fouten' -TabelKop @('Wat') -TabelRijen @($script:Fouten | Select-Object -First 40 | ForEach-Object { ,@($_) }) -Blok $staart
+  if (Send-DmsMail "[$Klant AI] MISLUKT: Exact Online-koppeling op $env:COMPUTERNAME" $html -Bijlagen @($log)) { Set-Content $staat (Get-Date -Format 's') }
+}
+
+# ============================================================== Hoofdprogramma
+if (-not $Lijst) { try { Start-Transcript -Path $log | Out-Null } catch {} }
+$verbonden = $false
+$bron = if ($Map) { $Map } elseif ($cfg.EolMap) { $cfg.EolMap } else { Join-Path $cfg.PbidatMap 'EOL' }
+$code = 0
+try {
+  if (-not $Offline -and -not $Lijst) {
+    if (-not $cfg.EolClientId) { throw 'EolClientId ontbreekt in klant.psd1' }
+    foreach ($p in $Paren) { if (-not $p.Divisie) { throw "Exact-administratie ontbreekt voor dealer $($p.Dealer) in klant.psd1 (EolDivisie of EolDealers; zie .\eol_koppeling.ps1 -Administraties)" } }
+  }
+  if (-not $Map -and $cfg.PbidatGebruiker) {
+    $script:Stap = 'Verbinden met de GDS-share'
+    $f = Connect-DmsShare; if ($f) { throw $f }; $verbonden = $true
+  }
+  $script:Stap = 'Bestanden zoeken'
+  if (-not (Test-Path -LiteralPath $bron)) { throw "GDS-map niet bereikbaar: $bron" }
+  # GDS kan nog aan het schrijven zijn: op de share enkel bestanden van > 2 min. Een eigen testmap (-Map) meteen.
+  $minOud = if ($Map) { (Get-Date).AddDays(1) } else { (Get-Date).AddMinutes(-2) }
+  if ($Lijst -and $Toon) {   # GUI: inhoud van één bestand
+    $pad = Join-Path $bron (Split-Path $Toon -Leaf)
+    if (-not (Test-Path -LiteralPath $pad)) { $pad = Join-Path (Join-Path $bron 'Proceeded') (Split-Path $Toon -Leaf) }
+    if (-not (Test-Path -LiteralPath $pad)) { throw "Bestand niet gevonden: $Toon" }
+    if ((Split-Path $Toon -Leaf) -match '^ACC_') { Out-GuiJson ([pscustomobject]@{ Soort = 'ACC'; Klanten = @(Read-AccBestand $pad) }) }
+    else {
+      $b = foreach ($t in @(Read-MutBestand $pad)) {
+        $kop = @($t.Regels | Where-Object { $_.Klant })[0]
+        [pscustomobject]@{ Boekstuk = $t.Boekstuk; Soort = $(if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }); Type = $t.Soort; Dagboek = $t.Dagboek; Datum = $t.Datum
+          Klant = $(if ($kop) { $kop.Klant } else { '' }); Omschrijving = $(if ($kop) { $kop.Omschrijving } else { @($t.Regels)[0].Omschrijving })
+          Bedrag = $(if ($kop) { $kop.Bedrag } else { ($t.Regels | Where-Object { $_.Bedrag -gt 0 } | Measure-Object Bedrag -Sum).Sum })
+          Controle = (@(Test-Boeking $t) -join '; '); Regels = @($t.Regels | Select-Object Lijn, GL, Omschrijving, Klant, Kostenplaats, Kostendrager, Btw, Bedrag, BtwBedrag) }
+      }
+      Out-GuiJson ([pscustomobject]@{ Soort = 'MUT'; Boekingen = @($b) })
+    }
+    $Paren = @()
+  }
+  elseif ($Lijst) {   # GUI: alle ACC/MUT-bestanden met inhoud, niets verwerken
+    $gekend = @{}; foreach ($p in $Paren) { $gekend[$p.Dealer] = $p.Divisie }
+    $rijen = foreach ($f in @(Get-ChildItem -LiteralPath $bron -File | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_.*\.xml$' } | Sort-Object Name)) {
+      $null = $f.Name -match '^(ACC|MUT)_(\d+)_'; $soort = $Matches[1].ToUpper(); $dl = $Matches[2]
+      $aantal = $null; $fout = ''
+      try { $x = Read-EolXml $f.FullName; $aantal = if ($soort -eq 'ACC') { $x.SelectNodes('/eExact/Accounts/Account').Count } else { $x.SelectNodes('/eExact/GLTransactions/GLTransaction').Count } }
+      catch { $fout = $_.Exception.Message }
+      [pscustomobject]@{ Bestand = $f.Name; Soort = $soort; Dealer = $dl; Administratie = $(if ($gekend.ContainsKey($dl)) { $gekend[$dl] } else { $null })
+        Datum = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'); Kb = [math]::Ceiling($f.Length / 1KB); Aantal = $aantal; TeRecent = ($f.LastWriteTime -ge $minOud); Fout = $fout }
+    }
+    Out-GuiJson ([pscustomobject]@{ Map = $bron; Bestanden = @($rijen) })
+    $Paren = @()
+  }
+  if ($Meerdere -and $Paren.Count) {   # bestanden van dealers die niet in EolDealers staan: melden, niet aanraken
+    $gekend = @($Paren | ForEach-Object { $_.Dealer })
+    $vreemd = @(Get-ChildItem -LiteralPath $bron -File -Filter '*.XML' | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_' -and $gekend -notcontains $Matches[2] })
+    if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer die niet in EolDealers staat, overgeslagen: $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
+  }
+  foreach ($p in $Paren) {
+    $Dealer = $p.Dealer; $Divisie = $p.Divisie
+    if ($Meerdere) { $Voor = "$Dealer|"; $KdCache = Join-Path $root "archief\eol_kostendragers-$Divisie.txt" }
+    try {
+      $acc = @(Get-ChildItem -LiteralPath $bron -File -Filter "ACC_$($Dealer)_*.XML" | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
+      $mut = @(Get-ChildItem -LiteralPath $bron -File -Filter "MUT_$($Dealer)_*.XML" | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
+      if ($Bestanden) {   # GUI: enkel de aangevinkte bestanden (volgorde blijft: eerst ACC, dan MUT, op naam)
+        $acc = @($acc | Where-Object { $Bestanden -contains $_.Name }); $mut = @($mut | Where-Object { $Bestanden -contains $_.Name })
+        if (-not ($acc.Count -or $mut.Count)) { continue }
+      }
+      Write-Host "`n#### Dealer $Dealer -> Exact-administratie $Divisie : $($acc.Count) ACC- en $($mut.Count) MUT-bestanden in $bron$(if ($Proef) { ' (PROEF: niets schrijven of verplaatsen)' } elseif ($Offline) { ' (OFFLINE: enkel lezen en controleren)' })" -ForegroundColor Cyan
+
+      if (-not $Krediet -and ($acc.Count -or $mut.Count)) {
+        if (-not $Offline) { $script:Stap = "Opzoektabellen (administratie $Divisie)"; Get-Opzoek -Volledig:($mut.Count -gt 0) }
+        foreach ($f in $acc) {
+          $script:Stap = "Klanten $($f.Name)"; Write-Host "`n== $($f.Name)" -ForegroundColor Cyan
+          try { $fout = Invoke-AccBestand $f } catch { $fout = 1; Add-Fout $f.Name 'Bestand' '' "Kon het bestand niet lezen: $($_.Exception.Message)"; Write-Host "  FOUT: $($_.Exception.Message)" -ForegroundColor Red }
+          if (-not $fout -and -not $Proef -and -not $Offline) { Move-Verwerkt $f }
+          $script:Resultaat.Add([pscustomobject]@{ Bestand = $f.Name; Soort = 'ACC'; Dealer = $Dealer; Fouten = [int]$fout; Verplaatst = (-not $fout -and -not $Proef -and -not $Offline) })
+        }
+        foreach ($f in $mut) {
+          $script:Stap = "Boekingen $($f.Name)"; Write-Host "`n== $($f.Name)" -ForegroundColor Cyan
+          try { $fout = Invoke-MutBestand $f } catch { $fout = 1; Add-Fout $f.Name 'Bestand' '' "Kon het bestand niet lezen: $($_.Exception.Message)"; Write-Host "  FOUT: $($_.Exception.Message)" -ForegroundColor Red }
+          if (-not $fout -and -not $Proef -and -not $Offline) { Move-Verwerkt $f }
+          $script:Resultaat.Add([pscustomobject]@{ Bestand = $f.Name; Soort = 'MUT'; Dealer = $Dealer; Fouten = [int]$fout; Verplaatst = (-not $fout -and -not $Proef -and -not $Offline) })
+          if ($script:DagRest -and $script:DagRest -lt 100) { break }
+        }
+      }
+      if (-not $Offline) { Export-Krediet }
+    } catch {
+      if (-not $Meerdere) { throw }
+      # Eén dealer mislukt (bv. geen toegang tot die administratie): melden en verder met de volgende.
+      Add-Fout '' 'Dealer' "$Dealer (administratie $Divisie), stap '$($script:Stap)'" $_.Exception.Message
+      Write-Host "FOUT dealer $Dealer in stap '$($script:Stap)': $($_.Exception.Message)" -ForegroundColor Red
+    }
+    if ($script:DagRest -and $script:DagRest -lt 100) { break }
+  }
+  if ($Offline -and $script:OfflineJson.Count) {
+    $uit = Join-Path $root "werk\eol_offline-$stempel.json"
+    $script:OfflineJson | ConvertTo-Json -Depth 10 | Set-Content -Path $uit -Encoding UTF8
+    Write-Host "`nOFFLINE: $($script:OfflineJson.Count) boekingen zoals ze naar Exact zouden gaan (met fictieve id's): $uit" -ForegroundColor Cyan
+  }
+
+  if ($script:Fouten.Count) {
+    $code = 1
+    Write-Host "`n$($script:Fouten.Count) fout(en):" -ForegroundColor Red; $script:Fouten | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+    Send-EolFoutmail 'Boekingen naar Exact Online niet (volledig) gelukt' "$($script:Fouten.Count) klant(en)/boeking(en) konden niet naar Exact. Wat wel lukte, is geboekt; de bestanden met fouten blijven in de GDS-map staan en worden bij de volgende run opnieuw geprobeerd (enkel wat nog niet geboekt is)." @(
+      'Lees de fouten hieronder (vaak: ontbrekende grootboekrekening, kostenplaats, btw-code of klant in Exact).',
+      'Maak het ontbrekende aan in Exact Online; de volgende run (elk uur) boekt de rest automatisch.',
+      "Manueel opnieuw: cd $PSScriptRoot; .\eol_koppeling.ps1",
+      'Dubbel boeken kan niet: elk boekstuk wordt vooraf opgezocht in Exact en in archief\eol_geboekt.csv.')
+  } else { Write-Host "`nKlaar, geen fouten." -ForegroundColor Green }
+} catch {
+  $code = 2
+  Add-Fout "" "Algemeen" "stap $($script:Stap)" $_.Exception.Message
+  Write-Host "FOUT in stap '$($script:Stap)': $($_.Exception.Message)" -ForegroundColor Red
+  if ($Lijst) { Out-GuiJson ([pscustomobject]@{ Fout = $_.Exception.Message; Uitleg = (Get-FoutUitleg $_.Exception.Message) }) }
+  $acties = @("Bekijk de log (bijlage) of op de server: $log")
+  if ($_.Exception.Message -match 'token|aanmelding|oauth|invalid_grant') { $acties += "De Exact-aanmelding is ongeldig of verlopen (refresh token ouder dan 30 dagen of app ingetrokken). Opnieuw op de server, als de gebruiker van de taak: cd $PSScriptRoot; .\eol_koppeling.ps1 -Setup" }
+  if ($script:Stap -match 'share') { $acties += 'Share-wachtwoord gewijzigd? .\zet_sharewachtwoord.ps1 (als de gebruiker van de taak)' }
+  $acties += 'Er is niets verplaatst wat niet volledig geboekt was; opnieuw draaien is veilig.'
+  Send-EolFoutmail "Exact Online-koppeling gestopt" "De run stopte in stap '$($script:Stap)': $($_.Exception.Message)" $acties
+} finally {
+  if ($verbonden) { Disconnect-DmsShare }
+  if ($Gui) {
+    $pj = $null; if ($Proef -and $script:ProefJson.Count) { $pj = Join-Path $root "werk\eol_proef-$stempel.json"; $script:ProefJson | ConvertTo-Json -Depth 10 | Set-Content -Path $pj -Encoding UTF8 }
+    Out-GuiJson ([pscustomobject]@{ Code = $code; Proef = [bool]$Proef; Bestanden = $script:Resultaat.ToArray(); Fouten = $script:FoutObj.ToArray(); ProefBestand = $pj; Log = $log; Duur = [int]((Get-Date) - $script:Begin).TotalSeconds; DagRest = $script:DagRest })
+  }
+  Write-Host ("Duur: {0:N0} s{1}" -f ((Get-Date) - $script:Begin).TotalSeconds, $(if ($script:DagRest) { ", Exact API nog $($script:DagRest) aanroepen vandaag" }))
+  try { Stop-Transcript | Out-Null } catch {}
+}
+exit $code

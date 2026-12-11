@@ -1,0 +1,17 @@
+# runtime (op de server)
+logs/
+archief/
+werk/
+eol_instellingen.psd1
+eol_instellingen.psd1.vorige
+# pakketten
+dist/
+*.zip
+# geheimen horen hier nooit (DPAPI in %APPDATA%\DmsAgent)
+*-eol.xml
+*-share.xml
+*.secret
+# instellingen per klant (staan bij de klant, niet in deze openbare repo)
+klanten/
+# backups van het bijwerken
+backup/
