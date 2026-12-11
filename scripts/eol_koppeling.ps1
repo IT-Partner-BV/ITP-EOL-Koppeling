@@ -568,15 +568,14 @@ function Get-MemoriaalBody($t) {
   }
   [ordered]@{ JournalCode = $t.Dagboek; EntryNumber = $t.Boekstuk; FinancialYear = $per.Jaar; FinancialPeriod = $per.Periode; Currency = 'EUR'; GeneralJournalEntryLines = $lijnen.ToArray() }
 }
-# Bestaat dit boekstuk (dagboek + nummer, zelfde jaar) al in Exact? -> EntryID of $null
+# Bestaat dit boekstuk (dagboek + nummer, zelfde BOEKJAAR) al in Exact? -> EntryID of $null
+# Exact nummert per dagboek per boekjaar. Het boekjaar volgt uit de perioden van de administratie en is niet altijd het
+# kalenderjaar (bv. 14055: december 2026 = boekjaar 2027, periode 3). Daarom vergelijken op FinancialYear.
 function Find-Boeking($t) {
-  $jaar = $t.Datum.Substring(0, 4)
-  if ($t.Soort -in 20, 21) { $lijst = @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,EntryDate") ; $veld = 'EntryDate' }
-  else { $lijst = @(Get-EolAlles "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,FinancialYear") ; $veld = 'FinancialYear' }
-  foreach ($e in $lijst) {
-    $j = if ($veld -eq 'EntryDate') { (ConvertFrom-EolDatum $e.EntryDate).Year } else { $e.FinancialYear }
-    if ("$j" -eq $jaar) { return $e.EntryID }
-  }
+  $jaar = "$((Get-Periode ([datetime]::ParseExact($t.Datum, 'yyyy-MM-dd', $Inv))).Jaar)"
+  $pad = if ($t.Soort -in 20, 21) { "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,FinancialYear" }
+         else { "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $t.Dagboek)' and EntryNumber eq $($t.Boekstuk)&`$select=EntryID,FinancialYear" }
+  foreach ($e in @(Get-EolAlles $pad)) { if ("$($e.FinancialYear)" -eq $jaar) { return $e.EntryID } }
   $null
 }
 function Invoke-MutBestand($f) {
