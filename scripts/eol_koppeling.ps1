@@ -638,14 +638,24 @@ function Initialize-Bestaand($lijst) {
   $script:Bestaand = @{}; $script:BestaandDagboek.Clear()
   foreach ($g in @($lijst | Group-Object { "$(if ($_.Soort -in 20, 21) { 'V' } else { 'M' })|$($_.Dagboek)" })) {
     $soort, $dagboek = $g.Name -split '\|', 2
-    $nrs = @($g.Group | ForEach-Object { [int64]$_.Boekstuk } | Sort-Object); $van = $nrs[0]; $tot = $nrs[-1]
+    # Nummers in clusters (gat max. 25): één dagboek kan nummers uit verschillende reeksen hebben (bv. 811677 en 4560048);
+    # één bereik daartussen zou duizenden oude boekingen ophalen.
+    $nrs = @($g.Group | ForEach-Object { [int64]$_.Boekstuk } | Sort-Object -Unique); $reeksen = @(); $van = $nrs[0]; $vorig = $nrs[0]
+    foreach ($x in @($nrs | Select-Object -Skip 1)) { if ($x - $vorig -gt 25) { $reeksen += , @($van, $vorig); $van = $x }; $vorig = $x }
+    $reeksen += , @($van, $vorig)
+    # Reeksen = één bereik per oproep; losse nummers per 20 samen ("EntryNumber eq a or EntryNumber eq b ...").
+    $filters = @(foreach ($rk in $reeksen) { if ($rk[0] -ne $rk[1]) { "EntryNumber ge $($rk[0]) and EntryNumber le $($rk[1])" } })
+    $los = @(foreach ($rk in $reeksen) { if ($rk[0] -eq $rk[1]) { $rk[0] } })
+    for ($i = 0; $i -lt $los.Count; $i += 20) { $filters += '(' + (($los[$i..([math]::Min($i + 19, $los.Count - 1))] | ForEach-Object { "EntryNumber eq $_" }) -join ' or ') + ')' }
     try {
-      if ($soort -eq 'V') {
-        foreach ($e in @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $dagboek)' and EntryNumber ge $van and EntryNumber le $tot&`$select=EntryID,EntryNumber,EntryDate")) {
-          $script:Bestaand["V|$dagboek|$($e.EntryNumber)|$(Get-Boekjaar (ConvertFrom-EolDatum $e.EntryDate))"] = $e.EntryID }
-      } else {
-        foreach ($e in @(Get-EolAlles "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $dagboek)' and EntryNumber ge $van and EntryNumber le $tot&`$select=EntryID,EntryNumber,FinancialYear")) {
-          $script:Bestaand["M|$dagboek|$($e.EntryNumber)|$($e.FinancialYear)"] = $e.EntryID }
+      foreach ($bereik in $filters) {
+        if ($soort -eq 'V') {
+          foreach ($e in @(Get-EolAlles "salesentry/SalesEntries?`$filter=Journal eq '$(Esc $dagboek)' and $bereik&`$select=EntryID,EntryNumber,EntryDate")) {
+            $script:Bestaand["V|$dagboek|$($e.EntryNumber)|$(Get-Boekjaar (ConvertFrom-EolDatum $e.EntryDate))"] = $e.EntryID }
+        } else {
+          foreach ($e in @(Get-EolAlles "generaljournalentry/GeneralJournalEntries?`$filter=JournalCode eq '$(Esc $dagboek)' and $bereik&`$select=EntryID,EntryNumber,FinancialYear")) {
+            $script:Bestaand["M|$dagboek|$($e.EntryNumber)|$($e.FinancialYear)"] = $e.EntryID }
+        }
       }
       [void]$script:BestaandDagboek.Add($g.Name)
     } catch { Write-Host "  (bestaande boekingen dagboek $dagboek vooraf ophalen lukte niet, per boeking: $($_.Exception.Message))" -ForegroundColor DarkYellow }
