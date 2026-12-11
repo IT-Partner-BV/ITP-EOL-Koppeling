@@ -27,7 +27,7 @@ $Koppeling = Join-Path $Scripts 'eol_koppeling.ps1'
 $InstBestand = Join-Path $Root 'eol_instellingen.psd1'
 $NL = [Globalization.CultureInfo]::GetCultureInfo('nl-BE')
 
-if (-not ('EolRij' -as [type])) {
+if (-not ('EolAdmin' -as [type])) {
   Add-Type -TypeDefinition @'
 using System.ComponentModel;
 public class EolBasis : INotifyPropertyChanged {
@@ -48,6 +48,10 @@ public class EolDealerRij : EolBasis {
   public string Dealer { get { return d; } set { d = value; P("Dealer"); } }
   public string Administratie { get { return a; } set { a = value; P("Administratie"); } }
   public string Naam { get { return n; } set { n = value; P("Naam"); } }
+}
+public class EolAdmin : EolBasis {
+  public string Code { get; set; }
+  string t; public string Tekst { get { return t; } set { t = value; P("Tekst"); } }
 }
 public class EolFout { public string Kop { get; set; } public string Bestand { get; set; } public string Melding { get; set; } public string Uitleg { get; set; } }
 '@
@@ -401,23 +405,28 @@ $HoofdXaml = @'
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="4. Dealers en Exact-administraties"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Elk dealernummer in de bestandsnaam (ACC_000123_...) wordt in zijn eigen Exact-administratie geboekt. Haal de lijst op na het aanmelden, selecteer een dealer en dubbelklik op een administratie."/>
-          <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="170">
-           <DataGrid x:Name="dgDealers" AutoGenerateColumns="False" SelectionMode="Single">
+          <TextBlock Style="{StaticResource Uitleg}" Text="Elke dealer (het nummer in de bestandsnaam, bv. MUT_000123_...) boekt in zijn eigen Exact-administratie. De dealers worden automatisch ingevuld uit de bestanden op de GDS-share: kies per dealer de administratie in de keuzelijst en klik op 'Instellingen opslaan'."/>
+          <Border x:Name="bnrDealerHint" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+           <TextBlock x:Name="txtDealerHint" TextWrapping="Wrap" Foreground="#6B4E00"/></Border>
+          <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="210">
+           <DataGrid x:Name="dgDealers" AutoGenerateColumns="False" SelectionMode="Single" RowHeight="34" CanUserAddRows="False">
             <DataGrid.Columns>
              <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer, UpdateSourceTrigger=PropertyChanged}" Width="90"/>
-             <DataGridTextColumn Header="Administratie" Binding="{Binding Administratie, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
-             <DataGridTextColumn Header="Naam" Binding="{Binding Naam}" Width="*" IsReadOnly="True"/>
+             <DataGridTemplateColumn Header="Exact-administratie" Width="*">
+              <DataGridTemplateColumn.CellTemplate><DataTemplate>
+               <ComboBox ItemsSource="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" DisplayMemberPath="Tekst" SelectedValuePath="Code"
+                         SelectedValue="{Binding Administratie, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="2,2,6,2" VerticalContentAlignment="Center"/>
+              </DataTemplate></DataGridTemplateColumn.CellTemplate>
+             </DataGridTemplateColumn>
             </DataGrid.Columns>
            </DataGrid>
           </Border>
           <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+           <Button x:Name="btnAdmins" Style="{StaticResource Knop}" Content="Administraties ophalen uit Exact"/>
            <Button x:Name="btnDealerPlus" Style="{StaticResource Knop}" Content="+ Dealer"/>
            <Button x:Name="btnDealerMin" Style="{StaticResource Knop}" Content="Verwijderen"/>
-           <Button x:Name="btnAdmins" Style="{StaticResource Knop}" Content="Administraties ophalen uit Exact"/>
           </StackPanel>
-          <TextBlock Style="{StaticResource Lbl}" Text="Administraties waartoe de Exact-gebruiker toegang heeft (dubbelklik = koppelen aan de geselecteerde dealer)"/>
-          <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="130"><ListBox x:Name="lstAdmins" BorderThickness="0" FontSize="13"/></Border>
+          <TextBlock x:Name="lblAdmins" Style="{StaticResource Uitleg}" Margin="0,8,0,0"/>
          </StackPanel>
         </Border>
         <Border Style="{StaticResource Kaart}">
@@ -679,7 +688,9 @@ function Update-Status {
   if (-not $cfg.PbidatMap) { $ontbreekt += '1. de GDS-share' } elseif ($shareOpen.Count) { $ontbreekt += '1. het share-wachtwoord' }
   if (-not $cfg.EolClientId) { $ontbreekt += '2. de Exact-app' }
   if (-not ($k -and $k.RefreshToken)) { $ontbreekt += '3. de aanmelding bij Exact' }
-  if (-not $n) { $ontbreekt += '4. de dealers en administraties' }
+  $dlrOpen = @($script:Rijen | Where-Object { $_.Administratie -eq '-' -and $_.Dealer } | ForEach-Object Dealer | Sort-Object -Unique)
+  if ($dlrOpen.Count) { $ontbreekt += "4. de Exact-administratie voor dealer $($dlrOpen -join ', ')" }
+  elseif (-not $n) { $ontbreekt += '4. de dealers en administraties' }
   if ($ontbreekt.Count) {
     $C.bnrWelkom.Visibility = 'Visible'
     $C.txtWelkom.Text = "Nog in te stellen (tabblad Instellingen): $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." +
@@ -714,9 +725,45 @@ function Show-Instellingen {
   $C.chkMailToon.IsChecked = if ($null -eq $cfg.GuiMailToon) { $true } else { [bool]$cfg.GuiMailToon }
   $C.txtMailAan.Text = "$($cfg.GuiMailAan)"
   $C.txtMailCc.Text = if ($null -ne $cfg.GuiMailCc) { "$($cfg.GuiMailCc)" } else { 'support@itpartner.be' }
+  $paren = @(Get-DealerParen)
+  Update-AdminKeuze @($paren | ForEach-Object { "$($_.Divisie)" })
   $script:Dealers.Clear()
-  foreach ($p in @(Get-DealerParen)) { $r = New-Object EolDealerRij; $r.Dealer = $p.Dealer; $r.Administratie = $p.Divisie; $r.Naam = Get-AdminNaam $p.Divisie; $script:Dealers.Add($r) }
+  foreach ($p in $paren) { $r = New-Object EolDealerRij; $r.Dealer = $p.Dealer; $r.Administratie = "$($p.Divisie)"; $r.Naam = Get-AdminNaam $p.Divisie; $script:Dealers.Add($r) }
   $C.dgDealers.ItemsSource = $script:Dealers
+  Add-DealersUitBestanden
+}
+# Keuzelijst met administraties (uit Exact, bewaard in GuiAdminNamen). Nooit leegmaken: een ComboBox met een gebonden
+# SelectedValue zet de waarde anders op leeg. Enkel toevoegen / tekst bijwerken.
+$script:Dealers.add_CollectionChanged({ param($s, $e) foreach ($r in @($e.NewItems)) { if ($r) { $r.add_PropertyChanged({ Update-DealerHint }) } }; Update-DealerHint })
+$script:AdminKeuze = New-Object 'Collections.ObjectModel.ObservableCollection[EolAdmin]'
+$C.dgDealers.Tag = $script:AdminKeuze
+function Update-AdminKeuze([string[]]$extra) {
+  $namen = $script:Cfg.GuiAdminNamen; if (-not ($namen -is [hashtable])) { $namen = @{} }
+  $codes = @($namen.Keys | Sort-Object { $namen[$_] }) + @($extra | Where-Object { $_ -and $_ -ne '0' })
+  foreach ($code in $codes) {
+    $tekst = if ($namen[$code]) { "$code   $($namen[$code])" } else { "$code" }
+    $a = $script:AdminKeuze | Where-Object Code -eq $code | Select-Object -First 1
+    if ($a) { $a.Tekst = $tekst } else { $a = New-Object EolAdmin; $a.Code = $code; $a.Tekst = $tekst; $script:AdminKeuze.Add($a) }
+  }
+  $C.lblAdmins.Text = if ($namen.Count) { "$($namen.Count) administratie(s) in de keuzelijst$(if ($script:Cfg.GuiExactGebruiker) { " (Exact-gebruiker $($script:Cfg.GuiExactGebruiker))" }). Ontbreekt er een? Klik op 'Administraties ophalen uit Exact'." }
+    else { "De keuzelijst is nog leeg: meld eerst aan bij Exact (3) en klik dan op 'Administraties ophalen uit Exact'." }
+}
+# Dealers uit de opgehaalde bestanden die nog niet in de tabel staan: rij toevoegen met lege administratie
+function Add-DealersUitBestanden {
+  $nieuw = @($script:Rijen | ForEach-Object { "$($_.Dealer)".Trim() } | Where-Object { $_ } | Sort-Object -Unique |
+    Where-Object { $d = $_; -not ($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -eq $d }) })
+  foreach ($d in $nieuw) { $r = New-Object EolDealerRij; $r.Dealer = $d; $r.Administratie = ''; $script:Dealers.Add($r) }
+  Update-DealerHint
+}
+function Update-DealerHint {
+  $open = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and -not "$($_.Administratie)".Trim() } | ForEach-Object { "$($_.Dealer)".Trim() })
+  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
+  $t = @()
+  if ($open.Count) { $t += "Kies nog de Exact-administratie voor dealer $($open -join ', ') en klik op 'Instellingen opslaan'." }
+  if ($zonder.Count) { $t += "Er staat een administratie zonder dealernummer: vul het dealernummer in (uit de bestandsnaam) of verwijder die rij." }
+  if (-not $script:Dealers.Count) { $t += "Nog geen dealers: klik op het tabblad Verwerken op 'Bestanden ophalen', dan verschijnen de dealers uit de bestanden hier vanzelf." }
+  $C.bnrDealerHint.Visibility = if ($t.Count) { 'Visible' } else { 'Collapsed' }
+  $C.txtDealerHint.Text = $t -join "`n"
 }
 function Save-Instellingen([switch]$Stil) {
   $C.dgDealers.CommitEdit(); $C.dgDealers.CommitEdit()
@@ -729,7 +776,11 @@ function Save-Instellingen([switch]$Stil) {
   elseif ($share -and $map -eq $share) { $h.ShareControle = '' }
   $h.EolUrl = $C.txtEolUrl.Text.Trim().TrimEnd('/'); $h.EolClientId = $C.txtClientId.Text.Trim(); $h.EolRedirectUri = $C.txtRedirect.Text.Trim()
   if ($C.txtGeenBtw.IsEnabled) { $h.EolGeenBtwCode = $C.txtGeenBtw.Text.Trim() }
-  $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() })
+  # dealer zonder administratie = nog niet ingesteld (wordt niet bewaard, komt terug bij het ophalen van de bestanden);
+  # administratie zonder dealer = fout, anders verdwijnt die stilletjes
+  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
+  if ($zonder.Count) { throw "Administratie $(($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ') staat er zonder dealernummer.`n`nVul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...) of verwijder die rij." }
+  $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() })
   foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw "Dealer $($p.Dealer): administratie '$($p.Administratie)' is geen nummer." } }
   if ($paren.Count -eq 1) { $h.EolDealers = @{}; $h.EolDealer = "$($paren[0].Dealer)".Trim(); $h.EolDivisie = [int]"$($paren[0].Administratie)".Trim() }
   else { $d = @{}; foreach ($p in $paren) { $d["$($p.Dealer)".Trim()] = [int]"$($p.Administratie)".Trim() }; $h.EolDealers = $d; $h.EolDealer = ''; $h.EolDivisie = 0 }
@@ -899,6 +950,7 @@ function Get-Bestanden {
     $C.lblLeeg.Visibility = if ($script:Rijen.Count) { 'Collapsed' } else { 'Visible' }
     if (-not $script:Rijen.Count) { $C.lblLeeg.Text = "Geen ACC- of MUT-bestanden in $($j.Map). Alles is verwerkt." }
     Update-Teller
+    Add-DealersUitBestanden; Update-Status
     Set-Voet "$($script:Rijen.Count) bestand(en) in $($j.Map) - opgehaald om $((Get-Date).ToString('HH:mm'))"
   } 'Bestanden ophalen van de GDS-share'
 }
@@ -1144,8 +1196,7 @@ function Set-AdminLijst($j) {
   $namen = @{}; foreach ($a in @($j.Administraties)) { $namen["$($a.Code)"] = "$($a.Naam)" }
   $h.GuiAdminNamen = $namen; $h.GuiExactGebruiker = "$($j.Naam)"
   Save-InstellingenBestand $h
-  $C.lstAdmins.Items.Clear()
-  foreach ($a in @($j.Administraties)) { $it = New-Object Windows.Controls.ListBoxItem; $it.Content = "$($a.Code)   $($a.Naam)"; $it.Tag = "$($a.Code)"; $it.Padding = '8,4'; [void]$C.lstAdmins.Items.Add($it) }
+  Update-AdminKeuze
   foreach ($r in $script:Dealers) { $r.Naam = Get-AdminNaam "$($r.Administratie)" }
   Update-Status
 }
@@ -1291,12 +1342,17 @@ function Show-ShareInstelling {
   # cursor in het eerste veld dat nog ingevuld moet worden
   $script:FocusVeld = @(Get-ShareOntbreekt | Where-Object { -not ($_.Veld -ne 'pwdShare' -and $C[$_.Veld].Text) })[0].Veld
   if ($script:FocusVeld) { [void]$W.Dispatcher.BeginInvoke([action] { $f = $C[$script:FocusVeld]; [void]$f.Focus(); $f.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+  elseif ($C.bnrDealerHint.Visibility -eq 'Visible') { [void]$W.Dispatcher.BeginInvoke([action] { $C.bnrDealerHint.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
 }
 $C.btnNaarInst.Add_Click({ Show-ShareInstelling })
 # share ingevuld en map nog leeg: GDS zet de bestanden voor Exact in de submap EOL
 $C.txtShare.Add_LostFocus({ $s = $C.txtShare.Text.Trim().TrimEnd('\'); if ($s -and -not $C.txtEolMap.Text.Trim()) { $C.txtEolMap.Text = "$s\EOL" } })
 
-$C.btnBewaar.Add_Click({ Invoke-Veilig { Save-Instellingen } })
+$C.btnBewaar.Add_Click({ Invoke-Veilig {
+  Save-Instellingen
+  # opgehaalde bestanden opnieuw inlezen, zodat 'Dealer niet ingesteld' meteen verdwijnt
+  if ($script:Rijen.Count -and -not $script:Proc) { Get-Bestanden }
+} })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
 $C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
 $C.btnKoppel.Add_Click({ Invoke-Veilig { Invoke-Koppelen } })
@@ -1304,18 +1360,19 @@ $C.btnAdmins.Add_Click({ Invoke-Veilig {
   Save-Instellingen -Stil
   Start-Eol '-Administraties -Json' {
     param($json, $code, $err)
+    $f = $json | Where-Object { $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
+    if ($f) {
+      Update-Status
+      $txt = "$($f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`nWat te doen: $($f.Uitleg)" })
+      if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+      return
+    }
     $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
     if (-not $j) { Show-Melding "Administraties ophalen mislukt.`n`n$err" 'Exact' 'Warning'; return }
     Set-AdminLijst $j
   } 'Administraties ophalen' } })
 $C.btnDealerPlus.Add_Click({ $r = New-Object EolDealerRij; $r.Dealer = ''; $r.Administratie = ''; $script:Dealers.Add($r); $C.dgDealers.SelectedItem = $r })
 $C.btnDealerMin.Add_Click({ $r = $C.dgDealers.SelectedItem; if ($r -is [EolDealerRij]) { [void]$script:Dealers.Remove($r) } })
-$C.lstAdmins.Add_MouseDoubleClick({
-  $a = $C.lstAdmins.SelectedItem; $r = $C.dgDealers.SelectedItem
-  if (-not $a) { return }
-  if (-not ($r -is [EolDealerRij])) { Show-Melding 'Selecteer eerst een dealer in de tabel erboven.'; return }
-  $r.Administratie = "$($a.Tag)"; $r.Naam = Get-AdminNaam "$($a.Tag)"
-})
 $C.btnTestmail.Add_Click({ Invoke-Veilig {
   Save-Instellingen -Stil
   $f = New-Object EolFout; $f.Kop = 'Klant 000000 VOORBEELD'; $f.Bestand = 'ACC_000000_01_TEST.xml  ·  administratie 0'; $f.Melding = 'Dit is een testmail: er is niets misgelopen.'; $f.Uitleg = 'Niets te doen.'
@@ -1337,8 +1394,6 @@ $W.Add_Closing({
 
 # ================================================================= start
 Show-Instellingen
-$namen = $script:Cfg.GuiAdminNamen
-if ($namen -is [hashtable]) { foreach ($k in ($namen.Keys | Sort-Object { $namen[$_] })) { $it = New-Object Windows.Controls.ListBoxItem; $it.Content = "$k   $($namen[$k])"; $it.Tag = $k; $it.Padding = '8,4'; [void]$C.lstAdmins.Items.Add($it) } }
 Update-Status
 Update-Teller
 $C.lblVersie.Text = "Versie $($script:Versie)"
@@ -1392,7 +1447,8 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   $bmp.Render($W); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
   $fs = [IO.File]::Create($Schermafdruk); $enc.Save($fs); $fs.Close(); $W.Close(); return
 }
-if (-not $C.bnrWelkom.IsVisible -and $C.bnrWelkom.Visibility -eq 'Collapsed') { $W.Add_ContentRendered({ Invoke-Veilig { Get-Bestanden } }) }
-elseif (-not $Tab -and @(Get-ShareOntbreekt).Count) { $W.Add_ContentRendered({ Show-ShareInstelling }) }
+# share in orde: bestanden meteen ophalen (ook als Exact/dealers nog niet klaar zijn: zo komen de dealers in de tabel)
+if (-not @(Get-ShareOntbreekt).Count) { $W.Add_ContentRendered({ Invoke-Veilig { Get-Bestanden } }) }
+elseif (-not $Tab) { $W.Add_ContentRendered({ Show-ShareInstelling }) }
 $W.Add_ContentRendered({ try { Test-Update } catch {} })
 [void]$W.ShowDialog()

@@ -101,7 +101,7 @@ function Get-FoutUitleg([string]$m) {
     @('Kon het bestand niet lezen', 'Het bestand van GDS is beschadigd of onvolledig. Laat het opnieuw aanmaken in GDS (of vraag het na bij Volvo) en verwerk het dan opnieuw.'),
     @('Postcode|postcode', 'De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
     @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
-    @('token|aanmelding|invalid_grant|HTTP 401', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Exact Online > opnieuw aanmelden.'),
+    @('^(?![\s\S]*niet meer geldig)[\s\S]*(token|aanmelding|invalid_grant|HTTP 401)', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Instellingen > 3. Aanmelden bij Exact en meld opnieuw aan.'),
     @('nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
     @('^(?![\s\S]*nog niet ingesteld)[\s\S]*(share|GDS-map niet bereikbaar|1326|1219|netwerk)','De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
     @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),
@@ -134,7 +134,15 @@ function Nu { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 
 function Invoke-EolToken([hashtable]$Body) {
   try { Invoke-RestMethod -Method Post -Uri "$EolUrl/api/oauth2/token" -Body $Body -ContentType 'application/x-www-form-urlencoded' -UseBasicParsing }
-  catch { throw "Token aanvragen bij Exact mislukt: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
+  catch {
+    $det = "$($_.ErrorDetails.Message)"
+    if ($Body.grant_type -eq 'refresh_token' -and $det -match 'invalid_grant') {
+      # Exact laat per Exact-gebruiker en app maar één geldige koppeling toe: een nieuwe aanmelding elders trekt deze in
+      throw "De koppeling met Exact is niet meer geldig (Exact: $(if ($det -match 'chainId') { 'koppeling ingetrokken' } else { 'aanmelding verlopen of ingetrokken' })). Meestal is met dezelfde Exact-gebruiker ergens anders aangemeld (andere pc of Windows-gebruiker): Exact laat per gebruiker maar één koppeling met deze app toe. Meld opnieuw aan via Instellingen > 3. Aanmelden bij Exact, en gebruik de koppeling daarna enkel op deze plaats."
+    }
+    if ($det -match 'invalid_client') { throw "Exact weigert de app: client id of client secret klopt niet (Instellingen > 2. Exact Online-app)." }
+    throw "Token aanvragen bij Exact mislukt: $($_.Exception.Message) $det"
+  }
 }
 function Save-EolTokens($k, $r) {
   $k.RefreshToken = Get-Veilig $r.refresh_token
@@ -273,7 +281,10 @@ if ($SetupCode) {   # GUI: secret staat al (DPAPI) in de kluis, hier enkel de co
   $Json = $true; Show-Administraties
   return
 }
-if ($Administraties) { Show-Administraties; return }
+if ($Administraties) {
+  if ($Json) { try { Show-Administraties } catch { Out-GuiJson ([pscustomobject]@{ Fout = $_.Exception.Message; Uitleg = (Get-FoutUitleg $_.Exception.Message) }) }; return }
+  Show-Administraties; return
+}
 if ($KlantCode) {   # alleen lezen: de klant zoals hij nu in Exact staat, in elke administratie van EolDealers
   foreach ($p in $Paren) {
     $Divisie = $p.Divisie
