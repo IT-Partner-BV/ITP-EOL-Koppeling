@@ -199,8 +199,8 @@ function Connect-DmsShare {
   # Controle na verbinden: ShareControle in klant.psd1 (standaard PBIDAT010.XLS; bv. 'EOL' voor enkel de Exact-koppeling)
   $controle = Join-Path $pad $(if ($cfg.ContainsKey('ShareControle')) { $cfg.ShareControle } else { 'PBIDAT010.XLS' })
   $k = Get-DmsShareKluis
-  $opnieuw = "Opnieuw instellen op de server, als de Windows-gebruiker van de taak: cd <map>\scripts; .\zet_sharewachtwoord.ps1"
-  if (-not (Test-Path $k)) { return "Geen bewaard wachtwoord voor $($cfg.PbidatGebruiker) bij Windows-gebruiker $env:USERNAME ($k). Eenmalig: .\zet_sharewachtwoord.ps1" }
+  $opnieuw = "Vul het wachtwoord opnieuw in: in het programma via Instellingen > 1. GDS-share > 'Opslaan en verbinding testen' (of op de server: scripts\zet_sharewachtwoord.ps1). In Windows zelf hoeft niets ingesteld te worden."
+  if (-not (Test-Path $k)) { return "Nog geen wachtwoord bewaard voor $($cfg.PbidatGebruiker) (Windows-gebruiker $env:USERNAME). Vul het eenmalig in: in het programma via Instellingen > 1. GDS-share > 'Opslaan en verbinding testen' (of op de server: scripts\zet_sharewachtwoord.ps1). In Windows zelf hoeft niets ingesteld te worden." }
   $c = Import-Clixml $k
   Clear-DmsShareVerbindingen $pad
   $r = [DmsShare]::Verbind($pad, $c.UserName, $c.GetNetworkCredential().Password)
@@ -209,7 +209,7 @@ function Connect-DmsShare {
     1219 {
       # Nog een verbinding die net use niet toont (bv. van Verkenner). Kunnen we de bestanden lezen, dan die gebruiken.
       if (Test-Path -LiteralPath $controle) { Write-Host "Bestaande verbinding met $pad gebruikt." -ForegroundColor DarkYellow; return $null }
-      return "Deze Windows-sessie blijft met een ANDERE gebruiker verbonden met dezelfde server, ook na het opkuisen (Windows-fout 1219). Sluit Verkenner-vensters naar die server of meld af en aan; de geplande taak heeft hier geen last van." }
+      return "Deze Windows-sessie blijft met een ANDERE gebruiker verbonden met dezelfde server, ook na het opkuisen (Windows-fout 1219). Werd de share zelf in Windows gekoppeld (netwerklocatie of stationsletter)? Verwijder die dan: het programma meldt zelf aan. Sluit ook Verkenner-vensters naar die server of meld af en aan; de geplande taak heeft hier geen last van." }
     86   { return "Verkeerd wachtwoord voor $($c.UserName) op $pad (Windows-fout 86). $opnieuw" }
     1326 { return "Aanmelden met $($c.UserName) op $pad geweigerd: gebruikersnaam of wachtwoord fout, of account geblokkeerd/verlopen (Windows-fout 1326). $opnieuw" }
     default { return "Verbinden met $pad als $($c.UserName) mislukt: Windows-fout $r ($((New-Object ComponentModel.Win32Exception $r).Message))" }

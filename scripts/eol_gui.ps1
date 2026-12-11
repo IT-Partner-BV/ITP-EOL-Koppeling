@@ -361,7 +361,9 @@ $HoofdXaml = @'
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="1. GDS-share (Volvo)"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Waar Volvo de ACC- (klanten) en MUT-bestanden (boekingen) klaarzet. Het wachtwoord wordt versleuteld bewaard voor deze Windows-gebruiker."/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Waar Volvo de ACC- (klanten) en MUT-bestanden (boekingen) klaarzet. Het programma meldt zelf aan op de share met de gebruiker en het wachtwoord hieronder: in Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets aangemaakt of gekoppeld te worden. Het wachtwoord wordt versleuteld bewaard voor deze Windows-gebruiker."/>
+          <Border x:Name="bnrShareHint" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+           <TextBlock x:Name="txtShareHint" TextWrapping="Wrap" Foreground="#6B4E00"/></Border>
           <TextBlock Style="{StaticResource Lbl}" Text="Share (hier wordt op aangemeld)"/><TextBox x:Name="txtShare"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Map met de ACC/MUT-bestanden"/><TextBox x:Name="txtEolMap"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Gebruiker voor de share (bv. GDSBE\gebruiker)"/><TextBox x:Name="txtShareGebr"/>
@@ -628,6 +630,11 @@ function Update-Status {
     $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: geen wachtwoord'
     $C.lblShareKluis.Text = "Nog geen wachtwoord bewaard voor Windows-gebruiker $env:USERNAME."
   }
+  $geenWw = $cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)
+  $C.bnrShareHint.Visibility = if ($geenWw) { 'Visible' } else { 'Collapsed' }
+  $C.txtShareHint.Text = "Share, map en gebruiker zijn al ingevuld. Enkel nog: het wachtwoord van $($cfg.PbidatGebruiker) invullen en op 'Opslaan en verbinding testen' klikken. Niets instellen in Windows Verkenner."
+  $C.pwdShare.BorderBrush = Get-Kwast $(if ($geenWw) { '#DCB53F' } else { '#C9CFE6' })
+  $C.pwdShare.BorderThickness = if ($geenWw) { '2' } else { '1' }
   # exact
   $k = Get-ExactKluis
   $C.lblSecret.Text = if ($k -and $k.ClientSecret) { 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { 'Nog geen secret bewaard.' }
@@ -653,7 +660,11 @@ function Update-Status {
   if (-not ($k -and $k.RefreshToken)) { $ontbreekt += 'de aanmelding bij Exact' }
   if ($cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { $ontbreekt += 'het share-wachtwoord' }
   if (-not $n) { $ontbreekt += 'de dealers en administraties' }
-  if ($ontbreekt.Count) { $C.bnrWelkom.Visibility = 'Visible'; $C.txtWelkom.Text = "Nog in te stellen: $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." }
+  if ($ontbreekt.Count) {
+    $C.bnrWelkom.Visibility = 'Visible'
+    $C.txtWelkom.Text = "Nog in te stellen (tabblad Instellingen): $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." +
+      $(if ($ontbreekt -contains 'het share-wachtwoord') { "`nVoor de GDS-share hoeft in Windows niets aangemaakt of gekoppeld te worden: het programma meldt zelf aan." })
+  }
   else { $C.bnrWelkom.Visibility = 'Collapsed' }
 }
 
@@ -845,7 +856,8 @@ function Get-Bestanden {
     if (-not $j -or $j.Fout) {
       $script:ShareOk = $false; Update-Status
       $m = if ($j.Fout) { "$($j.Fout)`n`nWat te doen: $($j.Uitleg)" } else { "Geen antwoord van eol_koppeling.ps1.`n$err" }
-      Show-Melding "Bestanden ophalen mislukt.`n`n$m" 'GDS-share' 'Warning'; return
+      if (Show-Dialoog -Titel 'GDS-share' -Soort Warning -Kop 'Bestanden ophalen mislukt.' -Tekst $m -Ja 'Naar instellingen' -Nee 'Sluiten') { Show-ShareInstelling }
+      return
     }
     $script:ShareOk = $true; Update-Status
     $script:Rijen.Clear()
@@ -1254,7 +1266,11 @@ $C.btnKopieer.Add_Click({ Invoke-Veilig { Copy-Resultaat } })
 $C.btnUpdate.Add_Click({ Invoke-Veilig { Test-Update -Handmatig } })
 $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
 $C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
-$C.btnNaarInst.Add_Click({ $C.tabs.SelectedIndex = 1 })
+function Show-ShareInstelling {
+  $C.tabs.SelectedIndex = 1
+  if ($script:Cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { [void]$W.Dispatcher.BeginInvoke([action] { [void]$C.pwdShare.Focus(); $C.pwdShare.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+}
+$C.btnNaarInst.Add_Click({ Show-ShareInstelling })
 
 $C.btnBewaar.Add_Click({ Invoke-Veilig { Save-Instellingen } })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
@@ -1353,5 +1369,6 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   $fs = [IO.File]::Create($Schermafdruk); $enc.Save($fs); $fs.Close(); $W.Close(); return
 }
 if (-not $C.bnrWelkom.IsVisible -and $C.bnrWelkom.Visibility -eq 'Collapsed') { $W.Add_ContentRendered({ Invoke-Veilig { Get-Bestanden } }) }
+elseif (-not $Tab -and $script:Cfg.PbidatGebruiker -and -not (Test-Path $ShareKluis)) { $W.Add_ContentRendered({ Show-ShareInstelling }) }
 $W.Add_ContentRendered({ try { Test-Update } catch {} })
 [void]$W.ShowDialog()
