@@ -13,6 +13,19 @@
 param([string]$Doel)
 $ErrorActionPreference = 'Stop'
 $bron = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Al geïnstalleerd (snelkoppeling "Exact Online-koppeling*" op het bureaublad of in het Startmenu)? Dan daar bijwerken:
+# instellingen, klant.psd1, logs en archief blijven staan. Zo begint enkel een echt nieuwe installatie van nul.
+if (-not $Doel) {
+  $sh0 = New-Object -ComObject WScript.Shell
+  foreach ($m in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'IT Partner'))) {
+    foreach ($l in @(Get-ChildItem $m -Filter 'Exact Online-koppeling*.lnk' -ErrorAction SilentlyContinue)) {
+      if ($sh0.CreateShortcut($l.FullName).Arguments -match '-File "([^"]+\\scripts\\eol_gui\.ps1)"' -and (Test-Path $Matches[1])) {
+        $Doel = Split-Path (Split-Path $Matches[1]); Write-Host "  bestaande installatie gevonden: $Doel (wordt bijgewerkt)" -ForegroundColor DarkYellow; break
+      }
+    }
+    if ($Doel) { break }
+  }
+}
 # Pakket van GitHub (ITP-EOL-Koppeling-1.2.3): vaste map zonder versienummer, zodat een latere installatie dezelfde map gebruikt
 if (-not $Doel) { $Doel = Join-Path 'C:\Tools' ((Split-Path $bron -Leaf) -replace '-\d+\.\d+\.\d+$', '') }
 Write-Host "Exact Online-koppeling installeren" -ForegroundColor Cyan
