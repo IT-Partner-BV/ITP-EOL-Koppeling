@@ -544,7 +544,7 @@ $HoofdXaml = @'
    <!-- ============================================================ LOGBOEK -->
    <TabItem Header="Logboek">
     <Grid>
-     <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Border Style="{StaticResource Kaart}" Padding="0" Margin="0">
       <DockPanel>
        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="10">
