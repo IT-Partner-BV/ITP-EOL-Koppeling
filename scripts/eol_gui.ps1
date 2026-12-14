@@ -290,6 +290,11 @@ $HoofdXaml = @'
   <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="22,14">
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="btnNieuweVersie" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Nieuwe versie installeren">
+      <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="b" CornerRadius="13" Background="#DCB53F" Padding="12,5"><ContentPresenter/></Border>
+       <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#E8C65A"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+      <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" Foreground="#1F2D6C" FontSize="12" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock x:Name="lblNieuweVersie" Foreground="#1F2D6C" FontSize="12" FontWeight="SemiBold"/></StackPanel>
+     </Button>
      <Button x:Name="btnTaal" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,0,0" ToolTip="Taal van het programma">
       <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="b" CornerRadius="13" Background="#16204D" Padding="12,5"><ContentPresenter/></Border>
        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#2A3A85"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
@@ -1353,14 +1358,22 @@ function Read-Release([string]$json) {
   [pscustomobject]@{ Versie = ConvertTo-Versie $j.tag_name; Tag = $j.tag_name; Notities = "$($j.body)"; Url = $zip.browser_download_url; Naam = $zip.name
                      Sha256 = if ("$($zip.digest)" -match '^sha256:([0-9a-fA-F]{64})$') { $Matches[1].ToLower() } else { '' }; Datum = $j.published_at }
 }
-function Test-Update([switch]$Handmatig) {
+# Nieuwe versie gevonden: blijft zichtbaar (knop in de kop + voet), ook na 'Later'
+function Show-NieuweVersie($rel) {
+  $script:NieuweRelease = $rel
+  $C.lblNieuweVersie.Text = T 'Versie {0} beschikbaar' $rel.Versie
+  $C.btnNieuweVersie.Visibility = 'Visible'
+  $C.lblVersie.Text = T 'Versie {0} (nieuwe versie {1} beschikbaar)' $script:Versie $rel.Versie
+}
+function Test-Update([switch]$Handmatig, [switch]$Stil) {
+  # -Stil: periodieke controle terwijl het programma openstaat; enkel de knop tonen, geen vraag
   if ($script:Cfg.UpdateUit -and -not $Handmatig) { return }
   if ($script:UpdateTaak) { return }
   $url = "https://api.github.com/repos/$UpdateRepo/releases/latest"
   if ($Handmatig) { Set-Voet (T 'Zoeken naar een nieuwe versie ...') }
   try { $wc = New-WebClient; $script:UpdateTaak = $wc.DownloadStringTaskAsync($url) }
   catch { if ($Handmatig) { Show-Melding "$(T 'Kon niet controleren op updates.')`n`n$($_.Exception.Message)" 'Updates' 'Warning' }; return }
-  $script:UpdateStart = Get-Date; $script:UpdateHandmatig = [bool]$Handmatig
+  $script:UpdateStart = Get-Date; $script:UpdateHandmatig = [bool]$Handmatig; $script:UpdateStil = [bool]$Stil
   $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(250)
   $t.Add_Tick({
     $taak = $script:UpdateTaak; $Handmatig = $script:UpdateHandmatig
@@ -1370,7 +1383,11 @@ function Test-Update([switch]$Handmatig) {
       if (-not $taak.IsCompleted) { throw (T 'GitHub antwoordt niet (time-out).') }
       if ($taak.IsFaulted) { throw $taak.Exception.GetBaseException() }
       $rel = Read-Release $taak.Result
-      if ($rel.Versie -gt (ConvertTo-Versie $script:Versie)) { Invoke-UpdateVraag $rel }
+      if ($rel.Versie -gt (ConvertTo-Versie $script:Versie)) {
+        Show-NieuweVersie $rel
+        if ($Handmatig) { Set-Voet (T 'Klaar.') }
+        if (-not $script:UpdateStil -and -not $script:Proc) { Invoke-UpdateVraag $rel }
+      }
       elseif ($Handmatig) { Set-Voet (T 'Klaar.'); Show-Dialoog -Titel 'Updates' -Kop 'Je gebruikt de nieuwste versie' -Tekst (T 'Versie {0} is de meest recente versie.' $script:Versie) | Out-Null }
     } catch {
       $m = $_.Exception.Message; if ($m -match '\(404\)') { $m = T 'Er is nog geen versie gepubliceerd op GitHub.' }
@@ -1439,7 +1456,11 @@ $C.btnStop.Add_Click({ Invoke-Veilig {
   } } })
 $C.btnMail.Add_Click({ Invoke-Veilig { Send-ResultaatMail } })
 $C.btnKopieer.Add_Click({ Invoke-Veilig { Copy-Resultaat } })
-$C.btnUpdate.Add_Click({ Invoke-Veilig { Test-Update -Handmatig } })
+$C.btnUpdate.Add_Click({ Invoke-Veilig { if ($script:NieuweRelease) { Invoke-UpdateVraag $script:NieuweRelease } else { Test-Update -Handmatig } } })
+$C.btnNieuweVersie.Add_Click({ Invoke-Veilig { Invoke-UpdateVraag $script:NieuweRelease } })
+# programma dat de hele dag openstaat: om de 4 uur stil controleren (enkel de knop in de kop, geen vraag)
+$script:UpdateTimer = New-Object Windows.Threading.DispatcherTimer; $script:UpdateTimer.Interval = [TimeSpan]::FromHours(4)
+$script:UpdateTimer.Add_Tick({ if (-not $script:NieuweRelease) { try { Test-Update -Stil } catch {} } }); $script:UpdateTimer.Start()
 $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
 $C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
 function Show-ShareInstelling {
