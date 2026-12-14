@@ -36,10 +36,24 @@ if (-not $Doel) {
 # Pakket van GitHub (ITP-EOL-Koppeling-1.2.3): vaste map zonder versienummer, zodat een latere installatie dezelfde map gebruikt
 # Mapnaam van het pakket enkel gebruiken als het er een is (KlantEOL, ITP-EOL-Koppeling-1.2.3); is de zip bv. rechtstreeks
 # in Downloads uitgepakt, dan gewoon C:\Tools\ITP-EOL-Koppeling.
+function Test-Schrijfbaar([string]$pad) {
+  # Kan deze Windows-gebruiker hier installeren? Test: een map aanmaken in de dichtste bestaande map (meteen weer weg).
+  try {
+    if (-not [IO.Path]::IsPathRooted($pad)) { return $false }
+    $p = [IO.Path]::GetFullPath($pad); while ($p -and -not (Test-Path -LiteralPath $p)) { $p = Split-Path $p }
+    if (-not $p) { return $false }
+    $t = Join-Path $p ('eoltest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory $t -ErrorAction Stop | Out-Null; Remove-Item -LiteralPath $t -Force; $true
+  } catch { $false }
+}
 if (-not $Doel) {
   $leaf = (Split-Path $bron -Leaf) -replace '-\d+\.\d+\.\d+$', ''
-  $Doel = Join-Path 'C:\Tools' $(if ($leaf -match '(?i)EOL|Koppeling') { $leaf } else { 'ITP-EOL-Koppeling' })
+  if ($leaf -notmatch '(?i)EOL|Koppeling') { $leaf = 'ITP-EOL-Koppeling' }
+  $Doel = Join-Path 'C:\Tools' $leaf
+  # Geen rechten op C:\Tools (gewone gebruiker)? Dan in het eigen profiel voorstellen; de gebruiker kan altijd zelf een map kiezen.
+  if (-not (Test-Schrijfbaar $Doel)) { $Doel = Join-Path $env:LOCALAPPDATA $leaf }
 }
+$script:Voorstel = $Doel
 $bestaand = Test-Path (Join-Path $Doel 'scripts\eol_gui.ps1')
 
 # Taal: die van een bestaande installatie, anders die van Windows (Engels als Windows geen NL/FR is)
@@ -141,10 +155,14 @@ $xaml = @'
     <Border Style="{StaticResource Kaart}">
      <StackPanel>
       <TextBlock x:Name="lblDoelTitel" Style="{StaticResource KaartTitel}"/>
-      <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-       <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Foreground="#5C6379" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
-       <TextBlock x:Name="lblDoel" FontSize="13" Foreground="#1B2137" VerticalAlignment="Center"/>
-      </StackPanel>
+      <TextBlock x:Name="lblDoelUitleg" Style="{StaticResource Uitleg}" Margin="0,0,0,10"/>
+      <DockPanel>
+       <Button x:Name="btnBladeren" DockPanel.Dock="Right" Style="{StaticResource Knop}" Padding="14,6">
+        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="lblBladeren" VerticalAlignment="Center"/></StackPanel>
+       </Button>
+       <TextBox x:Name="txtDoel" FontSize="13" Padding="8,6" BorderBrush="#C9CFE6" VerticalContentAlignment="Center"/>
+      </DockPanel>
+      <TextBlock x:Name="lblDoelFout" FontSize="12" Foreground="#B3261E" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
       <Border x:Name="bnrBestaand" Background="#FFF7E0" BorderBrush="#F0D58A" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="0,12,0,0" Visibility="Collapsed">
        <TextBlock x:Name="lblBestaand" FontSize="12" Foreground="#6B5200" TextWrapping="Wrap"/>
       </Border>
@@ -202,8 +220,19 @@ $kp = Join-Path $Doel 'klant.psd1'; if (-not (Test-Path $kp)) { $kp = Join-Path 
 $cfg = if (Test-Path $kp) { try { Import-PowerShellDataFile $kp } catch { @{} } } else { @{} }
 $naam = 'Exact Online-koppeling' + $(if ($cfg.Klant) { " $($cfg.Klant)" })
 $gui = Join-Path $Doel 'scripts\eol_gui.ps1'
-$C.lblDoel.Text = $Doel
+$C.txtDoel.Text = $Doel
 if ($bestaand) { $C.bnrBestaand.Visibility = 'Visible' }
+
+# Andere map gekozen: doel, bestaande installatie en teksten opnieuw bepalen
+function Update-Doel {
+  $script:Doel = $C.txtDoel.Text.Trim().TrimEnd('\')
+  $script:bestaand = [bool]($script:Doel -and [IO.Path]::IsPathRooted($script:Doel) -and (Test-Path -LiteralPath (Join-Path $script:Doel 'scripts\eol_gui.ps1')))
+  $script:instPad = Join-Path $script:Doel 'eol_instellingen.psd1'
+  $script:gui = Join-Path $script:Doel 'scripts\eol_gui.ps1'
+  $C.bnrBestaand.Visibility = $(if ($script:bestaand) { 'Visible' } else { 'Collapsed' })
+  $C.lblDoelFout.Visibility = 'Collapsed'
+  Set-Teksten
+}
 
 function Set-Teksten {   # alle teksten in de gekozen taal (meteen bij het aanklikken van een taal)
   $W.Title = "$(T 'Exact Online-koppeling') - $(T 'Installatie')"
@@ -211,6 +240,8 @@ function Set-Teksten {   # alle teksten in de gekozen taal (meteen bij het aankl
   $C.lblTaalTitel.Text = T 'Taal van het programma'
   $C.lblTaalUitleg.Text = T 'Later te wijzigen in het programma (Instellingen > 7. Taal). De logboeken blijven in het Nederlands.'
   $C.lblDoelTitel.Text = T 'Installeren in'
+  $C.lblDoelUitleg.Text = T 'Voorgesteld: {0}. Geen rechten op die map? Kies een map waarin je mag schrijven, bv. in je eigen profiel.' $script:Voorstel
+  $C.lblBladeren.Text = T 'Bladeren ...'
   $C.lblBestaand.Text = T 'Het programma is hier al geïnstalleerd en wordt bijgewerkt. De instellingen, de Exact-koppeling en het logboek blijven behouden.'
   $C.btnAnnuleer.Content = T 'Annuleren'
   $C.btnInstalleer.Content = $(if ($bestaand) { T 'Bijwerken' } else { T 'Installeren' })
@@ -225,6 +256,20 @@ $rb = @{ nl = $C.rbNl; fr = $C.rbFr; en = $C.rbEn }
 $rb[$script:Taal].IsChecked = $true
 $C.rbNl.Add_Checked({ $script:Taal = 'nl'; Set-Teksten }); $C.rbFr.Add_Checked({ $script:Taal = 'fr'; Set-Teksten }); $C.rbEn.Add_Checked({ $script:Taal = 'en'; Set-Teksten })
 Set-Teksten
+$C.txtDoel.Add_TextChanged({ Update-Doel })
+$C.btnBladeren.Add_Click({
+  Add-Type -AssemblyName System.Windows.Forms
+  $dlg = New-Object Windows.Forms.FolderBrowserDialog
+  $dlg.Description = T 'Kies de map waarin het programma geïnstalleerd wordt.'
+  $dlg.ShowNewFolderButton = $true
+  $p = $C.txtDoel.Text.Trim(); while ($p -and -not (Test-Path -LiteralPath $p)) { $p = Split-Path $p }; if ($p) { $dlg.SelectedPath = $p }
+  if ($dlg.ShowDialog() -eq 'OK') {
+    # gekozen map zonder programma erin: submap met de programmanaam voorstellen (zo komt alles samen in één map)
+    $k = $dlg.SelectedPath
+    if (-not (Test-Path (Join-Path $k 'scripts\eol_gui.ps1')) -and (Split-Path $k -Leaf) -ne (Split-Path $script:Voorstel -Leaf)) { $k = Join-Path $k (Split-Path $script:Voorstel -Leaf) }
+    $C.txtDoel.Text = $k
+  }
+})
 
 function Show-Stap([string]$t) { $C.lblStap.Text = $t; $W.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background) }
 
@@ -269,6 +314,14 @@ function Install-Eol {
 }
 
 $C.btnInstalleer.Add_Click({
+  Update-Doel
+  if (-not $script:Doel -or -not [IO.Path]::IsPathRooted($script:Doel)) {
+    $C.lblDoelFout.Text = T 'Vul een volledige map in (bv. {0}).' $script:Voorstel; $C.lblDoelFout.Visibility = 'Visible'; [void]$C.txtDoel.Focus(); return
+  }
+  if (-not (Test-Schrijfbaar $script:Doel)) {
+    $C.lblDoelFout.Text = T 'Je hebt geen schrijfrechten op {0}. Kies een andere map, bv. {1}.' $script:Doel (Join-Path $env:LOCALAPPDATA (Split-Path $script:Voorstel -Leaf))
+    $C.lblDoelFout.Visibility = 'Visible'; [void]$C.txtDoel.Focus(); return
+  }
   $C.pnlKeuze.Visibility = 'Collapsed'; $C.pnlBezig.Visibility = 'Visible'
   $C.btnInstalleer.Visibility = 'Collapsed'; $C.btnAnnuleer.IsEnabled = $false
   try {
@@ -296,6 +349,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, PNG bewaren (optioneel
     'fout' { $C.pnlKeuze.Visibility = 'Collapsed'; $C.pnlFout.Visibility = 'Visible'; $C.btnInstalleer.Visibility = 'Collapsed'; $C.btnAnnuleer.Content = T 'Sluiten'; $C.txtFout.Text = 'Toegang geweigerd: C:\Tools\Test' }
   }
   $W.Show(); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle')
+  if ($env:EOL_INST_TEST -eq 'padfout') { $C.txtDoel.Text = 'C:\Windows\EOL-test'; $C.btnInstalleer.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle') }
   if ($env:EOL_INST_TEST -eq 'installeer') { $C.btnInstalleer.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle') }
   $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$W.ActualWidth), ([int]$W.ActualHeight), 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
   $rtb.Render($W.Content)
