@@ -489,7 +489,7 @@ $HoofdXaml = @'
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="4. Dealers en Exact-administraties"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Elke dealer (het nummer in de bestandsnaam, bv. MUT_000123_...) boekt in zijn eigen Exact-administratie. De dealers worden automatisch ingevuld uit de bestanden op de GDS-share: kies per dealer de administratie in de keuzelijst en klik op 'Instellingen opslaan'."/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Elke dealer (het nummer in de bestandsnaam, bv. MUT_000123_...; met meerdere vestigingen onder één nummer ook het volgnummer, bv. 000092_02) boekt in zijn eigen Exact-administratie. De dealers worden automatisch ingevuld uit de bestanden op de GDS-share: kies per dealer de administratie in de keuzelijst en klik op 'Instellingen opslaan'."/>
           <Border x:Name="bnrDealerHint" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
            <TextBlock x:Name="txtDealerHint" TextWrapping="Wrap" Foreground="#6B4E00"/></Border>
           <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="210">
@@ -879,7 +879,7 @@ function Save-Instellingen([switch]$Stil) {
   # dealer zonder administratie = nog niet ingesteld (wordt niet bewaard, komt terug bij het ophalen van de bestanden);
   # administratie zonder dealer = fout, anders verdwijnt die stilletjes
   $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
-  if ($zonder.Count) { throw ((T 'Administratie {0} staat er zonder dealernummer.' (($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ')) + "`n`n" + (T 'Vul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...) of verwijder die rij.')) }
+  if ($zonder.Count) { throw ((T 'Administratie {0} staat er zonder dealernummer.' (($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ')) + "`n`n" + (T 'Vul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...; met meerdere vestigingen onder één nummer ook het volgnummer, bv. 000092_02) of verwijder die rij.')) }
   $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() })
   foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw (T "Dealer {0}: administratie '{1}' is geen nummer." $p.Dealer $p.Administratie) } }
   if ($paren.Count -eq 1) { $h.EolDealers = @{}; $h.EolDealer = "$($paren[0].Dealer)".Trim(); $h.EolDivisie = [int]"$($paren[0].Administratie)".Trim() }

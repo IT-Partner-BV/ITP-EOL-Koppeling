@@ -77,6 +77,24 @@ $Paren = if ($Meerdere) { @($cfg.EolDealers.GetEnumerator() | Sort-Object Name |
 $Dealer = $Paren[0].Dealer
 $Divisie = $Paren[0].Divisie
 $Voor = ''   # voorvoegsel register-sleutel: "<dealer>|" bij meerdere dealers
+
+# Bestandsnaam: <ACC|MUT>_<dealer>_<volgnr>_<datum>_<tijd>.XML. Meestal één volgnr per dealer (_01), maar een dealer
+# kan ook meerdere vestigingen/administraties hebben (000092_02, 000092_03 ...). Dealercode van een bestand:
+#   1. "<dealer>_<volgnr>" als die zo in de instellingen staat
+#   2. anders "<dealer>" als die in de instellingen staat
+#   3. anders (nieuw): "<dealer>_<volgnr>" als dat dealernummer met meerdere volgnrs voorkomt, zo niet "<dealer>"
+function Get-EolBestanden([string]$Map) {
+  $ingesteld = @($Paren | ForEach-Object { "$($_.Dealer)" })
+  $lijst = @(Get-ChildItem -LiteralPath $Map -File | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_.*\.xml$' } | ForEach-Object {
+    $null = $_.Name -match '^(ACC|MUT)_(\d+)_(?:(\d+)_)?'
+    [pscustomobject]@{ Bestand = $_; Soort = $Matches[1].ToUpper(); Nummer = $Matches[2]; Volgnr = "$($Matches[3])" } })
+  $meer = @{}; foreach ($g in ($lijst | Group-Object Nummer)) { $meer[$g.Name] = @($g.Group | ForEach-Object Volgnr | Where-Object { $_ } | Sort-Object -Unique).Count -gt 1 }
+  foreach ($b in $lijst) {
+    $lang = if ($b.Volgnr) { "$($b.Nummer)_$($b.Volgnr)" } else { $b.Nummer }
+    $code = if ($ingesteld -contains $lang) { $lang } elseif ($ingesteld -contains $b.Nummer) { $b.Nummer } elseif ($meer[$b.Nummer]) { $lang } else { $b.Nummer }
+    $b | Add-Member -NotePropertyName Dealer -NotePropertyValue $code -PassThru
+  }
+}
 foreach ($m in 'logs','archief','werk') { New-Item -ItemType Directory -Force (Join-Path $root $m) | Out-Null }
 $stempel = Get-Date -Format 'yyyyMMdd-HHmm'
 $log = Join-Path $root "logs\eol-$stempel$(if ($Proef -or $Offline) { '-proef' }).log"
@@ -351,6 +369,14 @@ function Read-EolTekst([string]$pad) {
 function Read-EolXml([string]$pad) {
   $t = Read-EolTekst $pad
   $t = $t -replace '^\s*<\?xml[^>]*\?>', ''   # de (eventueel verkeerde) encoding-verklaring doet niet meer mee
+  # Stuurtekens zijn niet toegelaten in XML. Het DMS zet soms 0x1A (SUB) in de plaats van een letter die het niet kan
+  # schrijven (bv. de Roemeense Ş): vervangen door '?' zodat de rest van het bestand gewoon verwerkt wordt.
+  $stuur = [regex]::Matches($t, '[\x00-\x08\x0B\x0C\x0E-\x1F]')
+  if ($stuur.Count) {
+    $voorbeeld = ($t.Substring([math]::Max(0, $stuur[0].Index - 25), [math]::Min(50, $t.Length - [math]::Max(0, $stuur[0].Index - 25))) -replace '[\x00-\x1F]', '?' -replace '\s+', ' ').Trim()
+    Write-Host "  let op: $(Split-Path $pad -Leaf) bevat $($stuur.Count) ongeldig(e) teken(s), vervangen door '?' (bv. ""$voorbeeld"")" -ForegroundColor Yellow
+    $t = [regex]::Replace($t, '[\x00-\x08\x0B\x0C\x0E-\x1F]', '?')
+  }
   $x = New-Object Xml.XmlDocument; $x.PreserveWhitespace = $false
   try { $x.LoadXml($t) } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; throw "geen geldig XML-bestand ($($e.Message))" }
   $x
@@ -780,7 +806,7 @@ function Export-Krediet {
       $null = El $i 'OutstandingAmtFC' (Bedrag $p.Amount); $null = El $i 'OutstandingAmtDC' (Bedrag $p.Amount)
     }
   }
-  $naam = "CRE_$($Dealer)_01_$(Get-Date -Format 'yyyyMMdd_HHmmss').XML"
+  $naam = "CRE_$(if ($Dealer -match '^\d+_\d+$') { $Dealer } else { "$($Dealer)_01" })_$(Get-Date -Format 'yyyyMMdd_HHmmss').XML"
   if ($Proef) { $pad = Join-Path $root "werk\$naam"; $x.Save($pad); Write-Host "  (proef) $($posten.Count) posten van $(@($posten | Group-Object AccountId).Count) klanten -> $pad (niet naar GDS)"; return }
   if (-not (Test-Path -LiteralPath $doelMap)) { New-Item -ItemType Directory $doelMap | Out-Null }
   $tmp = Join-Path $doelMap "$naam.tmp"; $x.Save($tmp); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $naam)
@@ -839,8 +865,8 @@ try {
   }
   elseif ($Lijst) {   # GUI: alle ACC/MUT-bestanden met inhoud, niets verwerken
     $gekend = @{}; foreach ($p in $Paren) { $gekend[$p.Dealer] = $p.Divisie }
-    $rijen = foreach ($f in @(Get-ChildItem -LiteralPath $bron -File | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_.*\.xml$' } | Sort-Object Name)) {
-      $null = $f.Name -match '^(ACC|MUT)_(\d+)_'; $soort = $Matches[1].ToUpper(); $dl = $Matches[2]
+    $rijen = foreach ($eb in @(Get-EolBestanden $bron | Sort-Object { $_.Bestand.Name })) {
+      $f = $eb.Bestand; $soort = $eb.Soort; $dl = $eb.Dealer
       $aantal = $null; $fout = ''
       try { $x = Read-EolXml $f.FullName; $aantal = if ($soort -eq 'ACC') { $x.SelectNodes('/eExact/Accounts/Account').Count } else { $x.SelectNodes('/eExact/GLTransactions/GLTransaction').Count } }
       catch { $fout = $_.Exception.Message }
@@ -852,15 +878,17 @@ try {
   }
   if ($Meerdere -and $Paren.Count) {   # bestanden van dealers die niet in EolDealers staan: melden, niet aanraken
     $gekend = @($Paren | ForEach-Object { $_.Dealer })
-    $vreemd = @(Get-ChildItem -LiteralPath $bron -File -Filter '*.XML' | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_' -and $gekend -notcontains $Matches[2] })
+    $vreemd = @(Get-EolBestanden $bron | Where-Object { $gekend -notcontains $_.Dealer } | ForEach-Object Bestand)
     if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer die niet in EolDealers staat, overgeslagen: $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
   }
+  $alleBestanden = if ($Paren.Count -and $bron -and (Test-Path -LiteralPath $bron)) { @(Get-EolBestanden $bron) } else { @() }
   foreach ($p in $Paren) {
     $Dealer = $p.Dealer; $Divisie = $p.Divisie
     if ($Meerdere) { $Voor = "$Dealer|"; $KdCache = Join-Path $root "archief\eol_kostendragers-$Divisie.txt" }
     try {
-      $acc = @(Get-ChildItem -LiteralPath $bron -File -Filter "ACC_$($Dealer)_*.XML" | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
-      $mut = @(Get-ChildItem -LiteralPath $bron -File -Filter "MUT_$($Dealer)_*.XML" | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
+      $vanDealer = @($alleBestanden | Where-Object { $Dealer -eq '*' -or $_.Dealer -eq $Dealer })
+      $acc = @($vanDealer | Where-Object Soort -eq 'ACC' | ForEach-Object Bestand | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
+      $mut = @($vanDealer | Where-Object Soort -eq 'MUT' | ForEach-Object Bestand | Where-Object { $_.LastWriteTime -lt $minOud } | Sort-Object Name)
       if ($Bestanden) {   # GUI: enkel de aangevinkte bestanden (volgorde blijft: eerst ACC, dan MUT, op naam)
         $acc = @($acc | Where-Object { $Bestanden -contains $_.Name }); $mut = @($mut | Where-Object { $Bestanden -contains $_.Name })
         if (-not ($acc.Count -or $mut.Count)) { continue }
