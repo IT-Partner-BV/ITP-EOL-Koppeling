@@ -863,12 +863,22 @@ function Add-DealersUitBestanden {
   $nieuw = @($script:Rijen | ForEach-Object { "$($_.Dealer)".Trim() } | Where-Object { $_ } | Sort-Object -Unique |
     Where-Object { $d = $_; -not ($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -eq $d }) })
   foreach ($d in $nieuw) { $r = New-Object EolDealerRij; $r.Dealer = $d; $r.Administratie = ''; $script:Dealers.Add($r) }
+  # Dealernummer met meerdere vestigingen (bestanden als 000092_02, 000092_03): de oude rij met enkel het nummer
+  # vangt niets meer op (elke vestiging is een eigen dealer) -> automatisch weghalen en meteen opslaan.
+  $inBestanden = @($script:Rijen | ForEach-Object { "$($_.Dealer)".Trim() } | Sort-Object -Unique)
+  $oud = @($script:Dealers | Where-Object { $n = "$($_.Dealer)".Trim(); $n -match '^\d+$' -and $inBestanden -notcontains $n -and @($inBestanden | Where-Object { $_ -like "$($n)_*" }).Count })
+  if ($oud.Count) {
+    $script:VestigingMelding = @($oud | ForEach-Object { "$($_.Dealer)".Trim() })
+    foreach ($r in $oud) { [void]$script:Dealers.Remove($r) }
+    try { Save-Instellingen -Stil } catch {}
+  }
   Update-DealerHint
 }
 function Update-DealerHint {
   $open = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and -not "$($_.Administratie)".Trim() } | ForEach-Object { "$($_.Dealer)".Trim() })
   $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
   $t = @()
+  foreach ($v in @($script:VestigingMelding)) { if ($v) { $t += T 'Dealer {0} heeft meerdere vestigingen ({0}_02, {0}_03 ...): elke vestiging heeft nu een eigen rij en de rij {0} is weggehaald.' $v } }
   if ($open.Count) { $t += T "Kies nog de Exact-administratie voor dealer {0} en klik op 'Instellingen opslaan'." ($open -join ', ') }
   if ($zonder.Count) { $t += T 'Er staat een administratie zonder dealernummer: vul het dealernummer in (uit de bestandsnaam) of verwijder die rij.' }
   if (-not $script:Dealers.Count) { $t += T "Nog geen dealers: klik op het tabblad Verwerken op 'Bestanden ophalen', dan verschijnen de dealers uit de bestanden hier vanzelf." }
@@ -1185,6 +1195,8 @@ function New-ResultaatHtml($r) {
 "@
 }
 function Send-OutlookMail([string]$aan, [string]$cc, [string]$onderwerp, [string]$html, [string[]]$bijlagen, [bool]$toon) {
+  # meerdere adressen: ; of , of spaties ertussen mag allemaal (Outlook wil ;)
+  $aan = (@("$aan" -split '[;,\s]+' | Where-Object { $_ }) -join '; '); $cc = (@("$cc" -split '[;,\s]+' | Where-Object { $_ }) -join '; ')
   if (-not $aan) { throw (T 'Vul bij Instellingen > Meldingen een adres in bij "Aan".') }
   try { $ol = New-Object -ComObject Outlook.Application } catch { throw (T 'Outlook (klassiek) is niet geïnstalleerd of kan niet gestart worden voor deze Windows-gebruiker.') }
   $m = $ol.CreateItem(0); $m.To = $aan; if ($cc) { $m.CC = $cc }; $m.Subject = $onderwerp; $m.HTMLBody = $html

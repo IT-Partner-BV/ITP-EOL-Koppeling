@@ -83,17 +83,21 @@ $Voor = ''   # voorvoegsel register-sleutel: "<dealer>|" bij meerdere dealers
 # Bestandsnaam: <ACC|MUT>_<dealer>_<volgnr>_<datum>_<tijd>.XML. Meestal één volgnr per dealer (_01), maar een dealer
 # kan ook meerdere vestigingen/administraties hebben (000092_02, 000092_03 ...). Dealercode van een bestand:
 #   1. "<dealer>_<volgnr>" als die zo in de instellingen staat
-#   2. anders "<dealer>" als die in de instellingen staat
-#   3. anders (nieuw): "<dealer>_<volgnr>" als dat dealernummer met meerdere volgnrs voorkomt, zo niet "<dealer>"
+#   2. "<dealer>_<volgnr>" als het dealernummer meerdere vestigingen heeft (zie hieronder)
+#   3. anders "<dealer>" (één vestiging, zoals bij de meeste dealers: _01)
 function Get-EolBestanden([string]$Map) {
   $ingesteld = @($Paren | ForEach-Object { "$($_.Dealer)" })
   $lijst = @(Get-ChildItem -LiteralPath $Map -File | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_.*\.xml$' } | ForEach-Object {
     $null = $_.Name -match '^(ACC|MUT)_(\d+)_(?:(\d+)_)?'
     [pscustomobject]@{ Bestand = $_; Soort = $Matches[1].ToUpper(); Nummer = $Matches[2]; Volgnr = "$($Matches[3])" } })
-  $meer = @{}; foreach ($g in ($lijst | Group-Object Nummer)) { $meer[$g.Name] = @($g.Group | ForEach-Object Volgnr | Where-Object { $_ } | Sort-Object -Unique).Count -gt 1 }
+  # Meerdere vestigingen = meerdere volgnummers in de map, of al een "<dealer>_<volgnr>" in de instellingen. Dan is
+  # elke vestiging altijd een eigen dealer (ook als enkel "<dealer>" ingesteld staat): zo belandt een vestiging nooit
+  # stilletjes in de administratie van een andere. Een vestiging zonder administratie wordt niet verwerkt.
+  $meer = @{}; foreach ($g in ($lijst | Group-Object Nummer)) {
+    $meer[$g.Name] = (@($g.Group | ForEach-Object Volgnr | Where-Object { $_ } | Sort-Object -Unique).Count -gt 1) -or [bool]@($ingesteld | Where-Object { $_ -like "$($g.Name)_*" }).Count }
   foreach ($b in $lijst) {
     $lang = if ($b.Volgnr) { "$($b.Nummer)_$($b.Volgnr)" } else { $b.Nummer }
-    $code = if ($ingesteld -contains $lang) { $lang } elseif ($ingesteld -contains $b.Nummer) { $b.Nummer } elseif ($meer[$b.Nummer]) { $lang } else { $b.Nummer }
+    $code = if ($ingesteld -contains $lang) { $lang } elseif ($meer[$b.Nummer]) { $lang } else { $b.Nummer }
     $b | Add-Member -NotePropertyName Dealer -NotePropertyValue $code -PassThru
   }
 }
@@ -1010,10 +1014,10 @@ try {
     Out-GuiJson ([pscustomobject]@{ Map = $bron; Bestanden = @($rijen) })
     $Paren = @()
   }
-  if ($Meerdere -and $Paren.Count) {   # bestanden van dealers die niet in EolDealers staan: melden, niet aanraken
+  if (@($Paren).Count -and @($Paren)[0].Dealer -ne '*') {   # bestanden van dealers die niet ingesteld staan: melden, niet aanraken
     $gekend = @($Paren | ForEach-Object { $_.Dealer })
     $vreemd = @(Get-EolBestanden $bron | Where-Object { $gekend -notcontains $_.Dealer } | ForEach-Object Bestand)
-    if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer die niet in EolDealers staat, overgeslagen: $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
+    if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer/vestiging zonder Exact-administratie, overgeslagen (Instellingen > 4): $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
   }
   $alleBestanden = if (@($Paren).Count -and $bron -and (Test-Path -LiteralPath $bron)) { @(Get-EolBestanden $bron) } else { @() }
   foreach ($p in $Paren) {
