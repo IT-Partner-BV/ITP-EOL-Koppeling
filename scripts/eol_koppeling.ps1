@@ -64,6 +64,8 @@ $cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = '
 $instPad = Join-Path $root 'eol_instellingen.psd1'   # (niet $gui: botst met de switch -Gui)
 if (Test-Path $instPad) { $o = Import-PowerShellDataFile $instPad; foreach ($s in @($o.Keys)) { $cfg[$s] = $o[$s] } }
 . (Join-Path $PSScriptRoot 'DmsAuth.ps1')
+# Taal: enkel voor de uitleg bij fouten (programma en mail). De log blijft altijd Nederlands.
+. (Join-Path $PSScriptRoot 'eol_taal.ps1'); $script:Taal = Get-EolTaal $cfg
 $Inv = [Globalization.CultureInfo]::InvariantCulture
 $Klant = if ($cfg.Klant) { $cfg.Klant } else { 'DMS' }
 $EolUrl = if ($cfg.EolUrl) { "$($cfg.EolUrl)".TrimEnd('/') } else { 'https://start.exactonline.be' }
@@ -107,8 +109,8 @@ function Get-FoutUitleg([string]$m) {
     @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),
     @('HTTP 5\d\d', 'Exact gaf een fout terug. Lees de melding van Exact; is ze onduidelijk, probeer later opnieuw.')
   )
-  $uit = @(); foreach ($p in $r) { if ($m -match $p[0]) { $uit += $p[1] } }
-  if (-not $uit) { $uit = @('Onbekende fout: stuur deze melding door naar IT Partner.') }
+  $uit = @(); foreach ($p in $r) { if ($m -match $p[0]) { $uit += T $p[1] } }
+  if (-not $uit) { $uit = @(T 'Onbekende fout: stuur deze melding door naar IT Partner.') }
   ($uit | Select-Object -Unique -First 3) -join ' '
 }
 function Add-Fout([string]$Bestand, [string]$Soort, [string]$Wat, [string]$Melding) {

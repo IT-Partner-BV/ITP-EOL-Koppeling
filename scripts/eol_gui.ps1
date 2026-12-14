@@ -66,7 +66,9 @@ function Get-Cfg {
   $c
 }
 $script:Cfg = Get-Cfg
-$Klant = if ($script:Cfg.Klant) { $script:Cfg.Klant } else { 'Dealer' }
+. (Join-Path $Scripts 'eol_taal.ps1')
+$script:Taal = Get-EolTaal $script:Cfg
+$Klant =if ($script:Cfg.Klant) { $script:Cfg.Klant } else { 'Dealer' }
 $Kluis = Join-Path $env:APPDATA "DmsAgent\$($script:Cfg.Prefix)-eol.xml"
 $ShareKluis = Join-Path $env:APPDATA "DmsAgent\$($script:Cfg.Prefix)-share.xml"
 
@@ -216,6 +218,11 @@ $HoofdXaml = @'
   <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="22,14">
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="btnTaal" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,0,0" ToolTip="Taal van het programma">
+      <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="b" CornerRadius="13" Background="#16204D" Padding="12,5"><ContentPresenter/></Border>
+       <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#2A3A85"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+      <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE774;" Foreground="#DCB53F" FontSize="12" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock x:Name="lblTaal" Foreground="#EEF0F7" FontSize="12" FontWeight="SemiBold"/></StackPanel>
+     </Button>
      <Border CornerRadius="13" Background="#16204D" Padding="12,5" Margin="8,0,0,0">
       <StackPanel Orientation="Horizontal"><Ellipse x:Name="dotShare" Width="9" Height="9" Fill="#8188A0" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="lblShare" Foreground="#EEF0F7" FontSize="12" Text="GDS-share"/></StackPanel>
      </Border>
@@ -277,7 +284,7 @@ $HoofdXaml = @'
          <DataGridTemplateColumn Header="Soort" Width="70" SortMemberPath="Soort"><DataGridTemplateColumn.CellTemplate><DataTemplate>
           <Border Background="{Binding SoortKleur}" CornerRadius="3" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="{Binding Soort}" Foreground="White" FontSize="11" FontWeight="Bold"/></Border>
          </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-         <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer}" Width="80"/>
+         <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer}" Width="Auto" MinWidth="80"/>
          <DataGridTextColumn Header="Administratie" Binding="{Binding Administratie}" Width="200"/>
          <DataGridTextColumn Header="Bestand" Binding="{Binding Bestand}" Width="*"/>
          <DataGridTextColumn Header="Datum" Binding="{Binding Datum}" Width="130"/>
@@ -411,7 +418,7 @@ $HoofdXaml = @'
           <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="210">
            <DataGrid x:Name="dgDealers" AutoGenerateColumns="False" SelectionMode="Single" RowHeight="34" CanUserAddRows="False">
             <DataGrid.Columns>
-             <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer, UpdateSourceTrigger=PropertyChanged}" Width="90"/>
+             <DataGridTextColumn Header="Dealer" Binding="{Binding Dealer, UpdateSourceTrigger=PropertyChanged}" Width="Auto" MinWidth="90"/>
              <DataGridTemplateColumn Header="Exact-administratie" Width="*">
               <DataGridTemplateColumn.CellTemplate><DataTemplate>
                <ComboBox ItemsSource="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" DisplayMemberPath="Tekst" SelectedValuePath="Code"
@@ -447,6 +454,13 @@ $HoofdXaml = @'
           <TextBlock Style="{StaticResource Lbl}" Text="Aan (boekhouding/eindgebruikers, meerdere adressen met ; ertussen)"/><TextBox x:Name="txtMailAan"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Kopie aan (IT Partner)"/><TextBox x:Name="txtMailCc"/>
           <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><Button x:Name="btnTestmail" Style="{StaticResource Knop}" Content="Testmail"/></StackPanel>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="7. Taal"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Taal van het programma, de uitleg bij fouten en de mails. Het programma start opnieuw in de gekozen taal. De logboeken blijven in het Nederlands."/>
+          <ComboBox x:Name="cmbTaal" Width="200" HorizontalAlignment="Left" FontSize="13" Padding="8,5"/>
          </StackPanel>
         </Border>
        </StackPanel>
@@ -503,7 +517,12 @@ $DetailXaml = @'
 </Window>
 '@
 
-function New-Venster([string]$xaml) { [Windows.Markup.XamlReader]::Parse($xaml.Replace('<!--STIJL-->', $Stijl)) }
+# Teksten in de XAML (Text, Content, Header, ToolTip, Title) vertalen voor het venster gebouwd wordt.
+function Convert-XamlTaal([string]$xaml) {
+  if ($script:Taal -eq 'nl') { return $xaml }
+  [regex]::Replace($xaml, '(?<=\s(?:Text|Content|Header|ToolTip|Title)=")([^"{][^"]*)(?=")', { param($m) [Security.SecurityElement]::Escape((T ([Net.WebUtility]::HtmlDecode($m.Value)))) })
+}
+function New-Venster([string]$xaml) { [Windows.Markup.XamlReader]::Parse((Convert-XamlTaal $xaml).Replace('<!--STIJL-->', $Stijl)) }
 $W = New-Venster $HoofdXaml
 $C = @{}
 foreach ($n in ([regex]::Matches($HoofdXaml, 'x:Name="(\w+)"') | ForEach-Object { $_.Groups[1].Value })) { $C[$n] = $W.FindName($n) }
@@ -518,7 +537,7 @@ try {
     $img = New-Object Windows.Controls.Image; $img.Source = $bi; [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality'); $W.FindName('logoHost').Content = $img
   }
 } catch {}
-$W.Title = "Exact Online-koppeling - $Klant"
+$W.Title = "$(T 'Exact Online-koppeling') - $Klant"
 
 # ================================================================= hulpfuncties
 $Kwast = New-Object Windows.Media.BrushConverter
@@ -563,6 +582,8 @@ $DialoogXaml = @'
 function Show-Dialoog {
   param([string]$Titel = 'Exact Online-koppeling', [string]$Kop, [string]$Tekst, $Lijst, [string]$Voetnoot,
         [string]$Soort = 'Information', [string]$Ja = 'OK', [string]$Nee, [switch]$GeenStandaard)
+  # vaste teksten worden hier vertaald; teksten met gegevens erin vertaalt de aanroeper (T 'tekst {0}' $x)
+  $Titel = T $Titel; $Kop = T $Kop; $Tekst = T $Tekst; $Voetnoot = T $Voetnoot; $Ja = T $Ja; if ($Nee) { $Nee = T $Nee }
   $d = New-Venster $DialoogXaml
   $g = @{}; foreach ($n in 'kop', 'ico', 'titel', 'hoofd', 'tekst', 'lijstKader', 'lijst', 'voet', 'ja', 'nee', 'streep') { $g[$n] = $d.FindName($n) }
   $stijl = @{ Information = @('#1F2D6C', [char]0xE946); Question = @('#1F2D6C', [char]0xE9CE); Warning = @('#8A4B08', [char]0xE7BA)
@@ -608,17 +629,19 @@ function Show-Dialoog {
   $antw.Ja
 }
 function Show-Melding([string]$tekst, [string]$titel = 'Exact Online-koppeling', [string]$soort = 'Information') {
+  $tekst = T $tekst
   # eerste alinea = kop, de rest = uitleg
   $delen = $tekst -split "`r?`n`r?`n", 2
   if ($delen.Count -eq 2 -and $delen[0].Length -le 120) { [void](Show-Dialoog -Titel $titel -Kop $delen[0] -Tekst $delen[1] -Soort $soort) }
   else { [void](Show-Dialoog -Titel $titel -Tekst $tekst -Soort $soort) }
 }
 function Confirm-Vraag([string]$tekst, [string]$titel = 'Bevestigen') {
+  $tekst = T $tekst
   $delen = $tekst -split "`r?`n`r?`n", 2
   if ($delen.Count -eq 2 -and $delen[0].Length -le 160) { Show-Dialoog -Titel $titel -Kop $delen[0] -Tekst $delen[1] -Soort Question -Ja 'Ja' -Nee 'Nee' }
   else { Show-Dialoog -Titel $titel -Tekst $tekst -Soort Question -Ja 'Ja' -Nee 'Nee' }
 }
-function Invoke-Veilig([scriptblock]$sb) { try { & $sb } catch { Show-Melding "Er liep iets mis:`n`n$($_.Exception.Message)" 'Fout' 'Error' } }
+function Invoke-Veilig([scriptblock]$sb) { try { & $sb } catch { Show-Melding "$(T 'Er liep iets mis:')`n`n$(T $_.Exception.Message)" 'Fout' 'Error' } }
 function Set-Voet([string]$t) { $C.lblVoet.Text = $t }
 function Add-Log([string]$t) { $C.txtLog.AppendText($t); $C.txtLog.ScrollToEnd() }
 function Format-Datum($d) { if ($d) { try { ([datetime]$d).ToString('dd-MM-yyyy HH:mm') } catch { "$d" } } else { '' } }
@@ -627,37 +650,37 @@ function Get-ExactKluis { if (Test-Path $Kluis) { try { Import-Clixml $Kluis } c
 # Wat nog ontbreekt voor de GDS-share (veld op het scherm + naam). Share zonder gebruiker = lezen met de Windows-rechten (mag).
 function Get-ShareOntbreekt {
   $cfg = $script:Cfg; $nieuw = -not $cfg.PbidatMap
-  if ($nieuw) { [pscustomobject]@{ Veld = 'txtShare'; Naam = 'de share' } }
-  if (-not ($cfg.EolMap -or $cfg.PbidatMap)) { [pscustomobject]@{ Veld = 'txtEolMap'; Naam = 'de map met de ACC/MUT-bestanden' } }
-  if ($nieuw -and -not $cfg.PbidatGebruiker) { [pscustomobject]@{ Veld = 'txtShareGebr'; Naam = 'de gebruiker' } }
-  if (($nieuw -or $cfg.PbidatGebruiker) -and -not (Test-Path $ShareKluis)) { [pscustomobject]@{ Veld = 'pwdShare'; Naam = 'het wachtwoord' } }
+  if ($nieuw) { [pscustomobject]@{ Veld = 'txtShare'; Naam = T 'de share' } }
+  if (-not ($cfg.EolMap -or $cfg.PbidatMap)) { [pscustomobject]@{ Veld = 'txtEolMap'; Naam = T 'de map met de ACC/MUT-bestanden' } }
+  if ($nieuw -and -not $cfg.PbidatGebruiker) { [pscustomobject]@{ Veld = 'txtShareGebr'; Naam = T 'de gebruiker' } }
+  if (($nieuw -or $cfg.PbidatGebruiker) -and -not (Test-Path $ShareKluis)) { [pscustomobject]@{ Veld = 'pwdShare'; Naam = T 'het wachtwoord' } }
 }
 function Update-Status {
   $cfg = $script:Cfg
   # share
   if (-not $cfg.PbidatMap) {
-    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: niet ingesteld'; $C.lblShareKluis.Text = ''
+    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = T 'GDS-share: niet ingesteld'; $C.lblShareKluis.Text = ''
   }
   elseif (-not $cfg.PbidatGebruiker) {
     $C.dotShare.Fill = Get-Kwast $(if ($script:ShareOk -eq $false) { $Rood } elseif ($script:ShareOk) { $Groen } else { $Grijs })
-    $C.lblShare.Text = 'GDS-map (zonder aparte gebruiker)'; $C.lblShareKluis.Text = 'Geen gebruiker ingevuld: de map wordt gelezen met de rechten van de Windows-gebruiker.'
+    $C.lblShare.Text = T 'GDS-map (zonder aparte gebruiker)'; $C.lblShareKluis.Text = T 'Geen gebruiker ingevuld: de map wordt gelezen met de rechten van de Windows-gebruiker.'
   }
   elseif (Test-Path $ShareKluis) {
     $u = ''; try { $u = (Import-Clixml $ShareKluis).UserName } catch {}
-    if ($script:ShareOk -eq $true) { $C.dotShare.Fill = Get-Kwast $Groen; $C.lblShare.Text = 'GDS-share verbonden' }
-    elseif ($script:ShareOk -eq $false) { $C.dotShare.Fill = Get-Kwast $Rood; $C.lblShare.Text = 'GDS-share: fout' }
-    else { $C.dotShare.Fill = Get-Kwast $Grijs; $C.lblShare.Text = 'GDS-share ingesteld' }
-    $C.lblShareKluis.Text = "Wachtwoord bewaard voor $u (Windows-gebruiker $env:USERNAME). Leeg laten = niet wijzigen."
+    if ($script:ShareOk -eq $true) { $C.dotShare.Fill = Get-Kwast $Groen; $C.lblShare.Text = T 'GDS-share verbonden' }
+    elseif ($script:ShareOk -eq $false) { $C.dotShare.Fill = Get-Kwast $Rood; $C.lblShare.Text = T 'GDS-share: fout' }
+    else { $C.dotShare.Fill = Get-Kwast $Grijs; $C.lblShare.Text = T 'GDS-share ingesteld' }
+    $C.lblShareKluis.Text = T 'Wachtwoord bewaard voor {0} (Windows-gebruiker {1}). Leeg laten = niet wijzigen.' $u $env:USERNAME
   } else {
-    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = 'GDS-share: geen wachtwoord'
-    $C.lblShareKluis.Text = "Nog geen wachtwoord bewaard voor Windows-gebruiker $env:USERNAME."
+    $C.dotShare.Fill = Get-Kwast $Oranje; $C.lblShare.Text = T 'GDS-share: geen wachtwoord'
+    $C.lblShareKluis.Text = T 'Nog geen wachtwoord bewaard voor Windows-gebruiker {0}.' $env:USERNAME
   }
   # hint + gele rand rond wat nog ingevuld moet worden
   $open = @(Get-ShareOntbreekt)
   $C.bnrShareHint.Visibility = if ($open.Count) { 'Visible' } else { 'Collapsed' }
   $C.txtShareHint.Text = if (-not $open.Count) { '' }
-    elseif ($open.Count -eq 1 -and $open[0].Veld -eq 'pwdShare') { "Share, map en gebruiker zijn al ingevuld. Enkel nog: het wachtwoord van $($cfg.PbidatGebruiker) invullen en op 'Opslaan en verbinding testen' klikken. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." }
-    else { "Nog in te vullen: $(($open | ForEach-Object Naam) -join ', '). Deze gegevens krijg je van IT Partner. Klik daarna op 'Opslaan en verbinding testen'. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." }
+    elseif ($open.Count -eq 1 -and $open[0].Veld -eq 'pwdShare') { T "Share, map en gebruiker zijn al ingevuld. Enkel nog: het wachtwoord van {0} invullen en op 'Opslaan en verbinding testen' klikken. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." $cfg.PbidatGebruiker }
+    else { T "Nog in te vullen: {0}. Deze gegevens krijg je van IT Partner. Klik daarna op 'Opslaan en verbinding testen'. In Windows (Verkenner, netwerklocatie, stationsletter) hoeft niets ingesteld te worden." (($open | ForEach-Object Naam) -join ', ') }
   foreach ($v in 'txtShare', 'txtEolMap', 'txtShareGebr', 'pwdShare') {
     $leeg = [bool]($open | Where-Object Veld -eq $v)
     $C[$v].BorderBrush = Get-Kwast $(if ($leeg) { '#DCB53F' } else { '#C9CFE6' })
@@ -665,36 +688,36 @@ function Update-Status {
   }
   # exact
   $k = Get-ExactKluis
-  $C.lblSecret.Text = if ($k -and $k.ClientSecret) { 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { 'Nog geen secret bewaard.' }
+  $C.lblSecret.Text = if ($k -and $k.ClientSecret) { T 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { T 'Nog geen secret bewaard.' }
   if ($k -and $k.RefreshToken) {
     $verniewd = $null; try { $verniewd = [datetime]$k.Vernieuwd } catch {}
-    $wie = if ($cfg.GuiExactGebruiker) { " als $($cfg.GuiExactGebruiker)" } else { '' }
     if ($verniewd -and $verniewd -lt (Get-Date).AddDays(-30)) {
-      $C.dotExact.Fill = Get-Kwast $Rood; $C.lblExact.Text = 'Exact: opnieuw aanmelden'
-      $C.lblExactStatus.Text = "De koppeling is verlopen (laatst gebruikt $(Format-Datum $verniewd)). Meld opnieuw aan (a, b, c)."
+      $C.dotExact.Fill = Get-Kwast $Rood; $C.lblExact.Text = T 'Exact: opnieuw aanmelden'
+      $C.lblExactStatus.Text = T 'De koppeling is verlopen (laatst gebruikt {0}). Meld opnieuw aan (a, b, c).' (Format-Datum $verniewd)
     } else {
-      $C.dotExact.Fill = Get-Kwast $Groen; $C.lblExact.Text = 'Exact gekoppeld'
-      $C.lblExactStatus.Text = "Gekoppeld$wie sinds $(Format-Datum $k.Ingesteld). Laatst vernieuwd $(Format-Datum $verniewd); de koppeling blijft geldig zolang ze minstens om de 30 dagen gebruikt wordt."
+      $C.dotExact.Fill = Get-Kwast $Groen; $C.lblExact.Text = T 'Exact gekoppeld'
+      $C.lblExactStatus.Text = $(if ($cfg.GuiExactGebruiker) { T 'Gekoppeld als {0} sinds {1}.' $cfg.GuiExactGebruiker (Format-Datum $k.Ingesteld) } else { T 'Gekoppeld sinds {0}.' (Format-Datum $k.Ingesteld) }) + ' ' +
+        (T 'Laatst vernieuwd {0}; de koppeling blijft geldig zolang ze minstens om de 30 dagen gebruikt wordt.' (Format-Datum $verniewd))
     }
   } else {
-    $C.dotExact.Fill = Get-Kwast $Oranje; $C.lblExact.Text = 'Exact: niet gekoppeld'
-    $C.lblExactStatus.Text = 'Nog niet gekoppeld. Vul eerst de Exact-app in (2), dan a, b en c.'
+    $C.dotExact.Fill = Get-Kwast $Oranje; $C.lblExact.Text = T 'Exact: niet gekoppeld'
+    $C.lblExactStatus.Text = T 'Nog niet gekoppeld. Vul eerst de Exact-app in (2), dan a, b en c.'
   }
   $n = @(Get-DealerParen).Count
-  $C.lblSub.Text = (@($(if ($cfg.Klant) { $cfg.Klant }), "$n dealer$(if ($n -ne 1) { 's' })", $env:COMPUTERNAME) | Where-Object { $_ }) -join '  ·  '
+  $C.lblSub.Text = (@($(if ($cfg.Klant) { $cfg.Klant }), $(if ($n -eq 1) { T '1 dealer' } else { T '{0} dealers' $n }), $env:COMPUTERNAME) | Where-Object { $_ }) -join '  ·  '
   # welkom
   $ontbreekt = @()
   $shareOpen = @(Get-ShareOntbreekt)
-  if (-not $cfg.PbidatMap) { $ontbreekt += '1. de GDS-share' } elseif ($shareOpen.Count) { $ontbreekt += '1. het share-wachtwoord' }
-  if (-not $cfg.EolClientId) { $ontbreekt += '2. de Exact-app' }
-  if (-not ($k -and $k.RefreshToken)) { $ontbreekt += '3. de aanmelding bij Exact' }
+  if (-not $cfg.PbidatMap) { $ontbreekt += T '1. de GDS-share' } elseif ($shareOpen.Count) { $ontbreekt += T '1. het share-wachtwoord' }
+  if (-not $cfg.EolClientId) { $ontbreekt += T '2. de Exact-app' }
+  if (-not ($k -and $k.RefreshToken)) { $ontbreekt += T '3. de aanmelding bij Exact' }
   $dlrOpen = @($script:Rijen | Where-Object { $_.Administratie -eq '-' -and $_.Dealer } | ForEach-Object Dealer | Sort-Object -Unique)
-  if ($dlrOpen.Count) { $ontbreekt += "4. de Exact-administratie voor dealer $($dlrOpen -join ', ')" }
-  elseif (-not $n) { $ontbreekt += '4. de dealers en administraties' }
+  if ($dlrOpen.Count) { $ontbreekt += T '4. de Exact-administratie voor dealer {0}' ($dlrOpen -join ', ') }
+  elseif (-not $n) { $ontbreekt += T '4. de dealers en administraties' }
   if ($ontbreekt.Count) {
     $C.bnrWelkom.Visibility = 'Visible'
-    $C.txtWelkom.Text = "Nog in te stellen (tabblad Instellingen): $($ontbreekt -join ', '). Daarna kan je hier bestanden ophalen en naar Exact sturen." +
-      $(if ($shareOpen.Count) { "`nVoor de GDS-share hoeft in Windows niets aangemaakt of gekoppeld te worden: het programma meldt zelf aan." })
+    $C.txtWelkom.Text = (T 'Nog in te stellen (tabblad Instellingen): {0}. Daarna kan je hier bestanden ophalen en naar Exact sturen.' ($ontbreekt -join ', ')) +
+      $(if ($shareOpen.Count) { "`n" + (T 'Voor de GDS-share hoeft in Windows niets aangemaakt of gekoppeld te worden: het programma meldt zelf aan.') })
   }
   else { $C.bnrWelkom.Visibility = 'Collapsed' }
 }
@@ -718,7 +741,7 @@ function Show-Instellingen {
   $C.txtRedirect.Text = if ($cfg.EolRedirectUri) { "$($cfg.EolRedirectUri)" } else { 'https://www.volvocars.com/be' }
   if ($cfg.EolGeenBtwCode -is [hashtable]) {
     $C.txtGeenBtw.Text = ''; $C.txtGeenBtw.IsEnabled = $false
-    $C.lblGeenBtw.Text = "Per dealer ingesteld in klant.psd1: $(($cfg.EolGeenBtwCode.GetEnumerator() | ForEach-Object { "$($_.Name)='$($_.Value)'" }) -join ', ')"
+    $C.lblGeenBtw.Text = T 'Per dealer ingesteld in klant.psd1: {0}' (($cfg.EolGeenBtwCode.GetEnumerator() | ForEach-Object { "$($_.Name)='$($_.Value)'" }) -join ', ')
   } else { $C.txtGeenBtw.Text = "$($cfg.EolGeenBtwCode)"; $C.lblGeenBtw.Text = '' }
   $C.chkMailFout.IsChecked = [bool]$cfg.GuiMailFout
   $C.chkMailOk.IsChecked = [bool]$cfg.GuiMailOk
@@ -745,8 +768,8 @@ function Update-AdminKeuze([string[]]$extra) {
     $a = $script:AdminKeuze | Where-Object Code -eq $code | Select-Object -First 1
     if ($a) { $a.Tekst = $tekst } else { $a = New-Object EolAdmin; $a.Code = $code; $a.Tekst = $tekst; $script:AdminKeuze.Add($a) }
   }
-  $C.lblAdmins.Text = if ($namen.Count) { "$($namen.Count) administratie(s) in de keuzelijst$(if ($script:Cfg.GuiExactGebruiker) { " (Exact-gebruiker $($script:Cfg.GuiExactGebruiker))" }). Ontbreekt er een? Klik op 'Administraties ophalen uit Exact'." }
-    else { "De keuzelijst is nog leeg: meld eerst aan bij Exact (3) en klik dan op 'Administraties ophalen uit Exact'." }
+  $C.lblAdmins.Text = if ($namen.Count) { (T '{0} administratie(s) in de keuzelijst' $namen.Count) + $(if ($script:Cfg.GuiExactGebruiker) { ' (' + (T 'Exact-gebruiker {0}' $script:Cfg.GuiExactGebruiker) + ')' }) + '. ' + (T "Ontbreekt er een? Klik op 'Administraties ophalen uit Exact'.") }
+    else { T "De keuzelijst is nog leeg: meld eerst aan bij Exact (3) en klik dan op 'Administraties ophalen uit Exact'." }
 }
 # Dealers uit de opgehaalde bestanden die nog niet in de tabel staan: rij toevoegen met lege administratie
 function Add-DealersUitBestanden {
@@ -759,9 +782,9 @@ function Update-DealerHint {
   $open = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and -not "$($_.Administratie)".Trim() } | ForEach-Object { "$($_.Dealer)".Trim() })
   $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
   $t = @()
-  if ($open.Count) { $t += "Kies nog de Exact-administratie voor dealer $($open -join ', ') en klik op 'Instellingen opslaan'." }
-  if ($zonder.Count) { $t += "Er staat een administratie zonder dealernummer: vul het dealernummer in (uit de bestandsnaam) of verwijder die rij." }
-  if (-not $script:Dealers.Count) { $t += "Nog geen dealers: klik op het tabblad Verwerken op 'Bestanden ophalen', dan verschijnen de dealers uit de bestanden hier vanzelf." }
+  if ($open.Count) { $t += T "Kies nog de Exact-administratie voor dealer {0} en klik op 'Instellingen opslaan'." ($open -join ', ') }
+  if ($zonder.Count) { $t += T 'Er staat een administratie zonder dealernummer: vul het dealernummer in (uit de bestandsnaam) of verwijder die rij.' }
+  if (-not $script:Dealers.Count) { $t += T "Nog geen dealers: klik op het tabblad Verwerken op 'Bestanden ophalen', dan verschijnen de dealers uit de bestanden hier vanzelf." }
   $C.bnrDealerHint.Visibility = if ($t.Count) { 'Visible' } else { 'Collapsed' }
   $C.txtDealerHint.Text = $t -join "`n"
 }
@@ -779,9 +802,9 @@ function Save-Instellingen([switch]$Stil) {
   # dealer zonder administratie = nog niet ingesteld (wordt niet bewaard, komt terug bij het ophalen van de bestanden);
   # administratie zonder dealer = fout, anders verdwijnt die stilletjes
   $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
-  if ($zonder.Count) { throw "Administratie $(($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ') staat er zonder dealernummer.`n`nVul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...) of verwijder die rij." }
+  if ($zonder.Count) { throw ((T 'Administratie {0} staat er zonder dealernummer.' (($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ')) + "`n`n" + (T 'Vul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...) of verwijder die rij.')) }
   $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() })
-  foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw "Dealer $($p.Dealer): administratie '$($p.Administratie)' is geen nummer." } }
+  foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw (T "Dealer {0}: administratie '{1}' is geen nummer." $p.Dealer $p.Administratie) } }
   if ($paren.Count -eq 1) { $h.EolDealers = @{}; $h.EolDealer = "$($paren[0].Dealer)".Trim(); $h.EolDivisie = [int]"$($paren[0].Administratie)".Trim() }
   else { $d = @{}; foreach ($p in $paren) { $d["$($p.Dealer)".Trim()] = [int]"$($p.Administratie)".Trim() }; $h.EolDealers = $d; $h.EolDealer = ''; $h.EolDivisie = 0 }
   $h.GuiMailFout = [bool]$C.chkMailFout.IsChecked; $h.GuiMailOk = [bool]$C.chkMailOk.IsChecked; $h.GuiMailToon = [bool]$C.chkMailToon.IsChecked
@@ -797,13 +820,13 @@ function Save-Instellingen([switch]$Stil) {
     $C.pwdSecret.Clear()
   }
   if ($C.pwdShare.SecurePassword.Length) {
-    if (-not $h.PbidatGebruiker) { throw 'Vul de gebruiker voor de share in.' }
+    if (-not $h.PbidatGebruiker) { throw (T 'Vul de gebruiker voor de share in.') }
     New-Item -ItemType Directory -Force (Split-Path $ShareKluis) | Out-Null
     (New-Object Management.Automation.PSCredential($h.PbidatGebruiker, $C.pwdShare.SecurePassword.Copy())) | Export-Clixml $ShareKluis
     $C.pwdShare.Clear(); $script:ShareOk = $null
   }
   Update-Status
-  if (-not $Stil) { $C.lblBewaard.Text = "Opgeslagen om $((Get-Date).ToString('HH:mm:ss'))" }
+  if (-not $Stil) { $C.lblBewaard.Text = T 'Opgeslagen om {0}' $((Get-Date).ToString('HH:mm:ss')) }
 }
 
 # ================================================================= eol_koppeling.ps1 op de achtergrond
@@ -851,23 +874,24 @@ $script:Timer.Add_Tick({
       $klaar = $script:Klaar
       & $klaar $json $code $err
     }
-  } catch { $script:Timer.Stop(); Set-Bezig $false; Show-Melding "Fout bij het opvolgen: $($_.Exception.Message)" 'Fout' 'Error' }
+  } catch { $script:Timer.Stop(); Set-Bezig $false; Show-Melding (T 'Fout bij het opvolgen: {0}' $_.Exception.Message) 'Fout' 'Error' }
 })
 # ---- voortgang en duur
 $script:RunSw = New-Object Diagnostics.Stopwatch; $script:VgBestanden = @(); $script:VgFrac = 0.0; $script:BezigWat = ''; $script:LaatsteDuur = $null
 function Format-Duur([double]$s) {   # 42 s / 3 min 12 s / 1 u 05 min
   $t = [TimeSpan]::FromSeconds([math]::Round($s))
-  if ($t.TotalHours -ge 1) { '{0} u {1:00} min' -f [int][math]::Floor($t.TotalHours), $t.Minutes } elseif ($t.TotalMinutes -ge 1) { '{0} min {1} s' -f [int][math]::Floor($t.TotalMinutes), $t.Seconds } else { "$($t.Seconds) s" }
+  if ($t.TotalHours -ge 1) { T '{0} u {1:00} min' ([int][math]::Floor($t.TotalHours)) $t.Minutes } elseif ($t.TotalMinutes -ge 1) { '{0} min {1} s' -f [int][math]::Floor($t.TotalMinutes), $t.Seconds } else { "$($t.Seconds) s" }
 }
 function Update-Klok {
   if (-not $script:RunSw.IsRunning) { return }
   $e = $script:RunSw.Elapsed; $k = if ($e.TotalHours -ge 1) { '{0}:{1:00}:{2:00}' -f [int][math]::Floor($e.TotalHours), $e.Minutes, $e.Seconds } else { '{0}:{1:00}' -f [int][math]::Floor($e.TotalMinutes), $e.Seconds }
-  $C.txtKlok.Text = $k; Set-Voet "Bezig: $($script:BezigWat) ...  $k"
+  $C.txtKlok.Text = $k; Set-Voet "$(T 'Bezig: {0} ...' $script:BezigWat)  $k"
   $C.barVoortgang.Width = [math]::Max(0.0, $C.trkVoortgang.ActualWidth * [math]::Min(1.0, [double]$script:VgFrac))
 }
 function Update-Voortgang([string]$regel) {   # dealer|bestand|nr|totaal|tekst (van eol_koppeling.ps1 -Gui)
   $d = $regel -split '\|', 5; if ($d.Count -lt 5) { return }
-  $dealer = $d[0]; $bestand = $d[1]; $nr = [int]$d[2]; $tot = [int]$d[3]; $wat = $d[4]
+  $dealer = $d[0]; $bestand = $d[1]; $nr = [int]$d[2]; $tot = [int]$d[3]; $wat = T $d[4]   # 'klant', 'boeking', 'Gegevens ophalen uit Exact'
+  $sKlaar = T 'Klaar'; $sBezig = T 'Bezig ...'
   $n = [math]::Max(1, $script:VgBestanden.Count)
   if ($bestand) {
     $i = [array]::IndexOf([string[]]$script:VgBestanden, $bestand); if ($i -lt 0) { $i = 0 }
@@ -876,17 +900,18 @@ function Update-Voortgang([string]$regel) {   # dealer|bestand|nr|totaal|tekst (
     $som = 0.0; foreach ($x in $gw) { $som += $x }; $voor = 0.0; for ($j = 0; $j -lt $i; $j++) { $voor += $gw[$j] }
     $script:VgFrac = ($voor + $gw[$i] * $(if ($tot) { $nr / $tot } else { 0 })) / [math]::Max(1.0, $som)
     $C.txtStap.Text = $bestand
-    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  bestand $($i + 1) van $n  ·  $(if ($tot) { "$wat $nr van $tot" } else { 'lezen' })$(if ($dealer) { "  ·  dealer $dealer" })"
+    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  $(T 'bestand {0} van {1}' ($i + 1) $n)  ·  $(if ($tot) { T '{0} {1} van {2}' $wat $nr $tot } else { T 'lezen' })$(if ($dealer) { "  ·  dealer $dealer" })"
     foreach ($r in $script:Rijen) { $j = [array]::IndexOf([string[]]$script:VgBestanden, $r.Bestand); if ($j -lt 0) { continue }
-      if ($j -lt $i) { if ($r.Status -ne 'Klaar') { $r.Status = 'Klaar'; $r.StatusKleur = $Grijs } } elseif ($j -eq $i) { if ($r.Status -ne 'Bezig ...') { $r.Status = 'Bezig ...'; $r.StatusKleur = $Blauw } } }
+      if ($j -lt $i) { if ($r.Status -ne $sKlaar) { $r.Status = $sKlaar; $r.StatusKleur = $Grijs } } elseif ($j -eq $i) { if ($r.Status -ne $sBezig) { $r.Status = $sBezig; $r.StatusKleur = $Blauw } } }
   } else {
     $C.txtStap.Text = "Dealer $dealer  ·  $wat"
-    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  $n bestand(en)"
+    $C.txtDetail.Text = "$([int][math]::Round($script:VgFrac * 100)) %  ·  $(T '{0} bestand(en)' $n)"
   }
   Update-Klok
 }
 function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg, [string[]]$Voortgang) {
   if ($script:Proc) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.'; return }
+  $wat = T $wat
   $script:UitBestand = Join-Path $env:TEMP "eol_gui_$PID.out"; $script:ErrBestand = Join-Path $env:TEMP "eol_gui_$PID.err"
   Remove-Item $script:UitBestand, $script:ErrBestand -Force -ErrorAction SilentlyContinue
   $script:Gelezen = 0; $script:Rest = ''; $script:Buffer = New-Object Text.StringBuilder; $script:Klaar = $klaar
@@ -898,7 +923,7 @@ function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [swit
   $null = $script:Proc.Handle   # anders is ExitCode leeg
   $script:BezigWat = $wat; $script:RunSw.Restart(); $script:VgFrac = 0.0; $script:VgBestanden = @($Voortgang)
   $script:VgGewicht = @(foreach ($b in $script:VgBestanden) { $r = @($script:Rijen | Where-Object { $_.Bestand -eq $b })[0]; $g = 1.0; if ($r -and $r.Kb) { [void][double]::TryParse(($r.Kb -replace '[^\d]', ''), [ref]$g) }; [math]::Max(1.0, $g) })
-  if ($Voortgang) { $C.txtStap.Text = 'Starten ...'; $C.txtDetail.Text = "$($Voortgang.Count) bestand(en)"; $C.txtKlok.Text = '0:00'; $C.barVoortgang.Width = 0
+  if ($Voortgang) { $C.txtStap.Text = T 'Starten ...'; $C.txtDetail.Text = T '{0} bestand(en)' $Voortgang.Count; $C.txtKlok.Text = '0:00'; $C.barVoortgang.Width = 0
     $C.txtResultaatSub.Visibility = 'Collapsed'; $C.pnlVoortgang.Visibility = 'Visible' }
   Set-Bezig $true $wat
   $script:Timer.Start()
@@ -907,7 +932,7 @@ function Set-Bezig([bool]$b, [string]$wat) {
   foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar') { $C[$n].IsEnabled = -not $b }
   $C.btnStop.Visibility = if ($b) { 'Visible' } else { 'Collapsed' }
   $W.Cursor = if ($b) { [Windows.Input.Cursors]::AppStarting } else { $null }
-  Set-Voet $(if ($b) { "Bezig: $wat ..." } else { 'Klaar.' })
+  Set-Voet $(if ($b) { T 'Bezig: {0} ...' $wat } else { T 'Klaar.' })
 }
 function Quote([string]$s) { '"' + $s.Replace('"', '') + '"' }
 
@@ -918,7 +943,7 @@ $script:LaatsteStatus = @{}
 function Update-Teller {
   $k = @($script:Rijen | Where-Object { $_.Kies })
   $a = @($k | Where-Object { $_.Soort -eq 'ACC' }).Count; $m = @($k | Where-Object { $_.Soort -eq 'MUT' }).Count
-  $C.lblTeller.Text = if ($k.Count) { "$($k.Count) aangevinkt ($a ACC, $m MUT)" } else { "$($script:Rijen.Count) bestand(en)" }
+  $C.lblTeller.Text = if ($k.Count) { T '{0} aangevinkt ({1} ACC, {2} MUT)' $k.Count $a $m } else { T '{0} bestand(en)' $script:Rijen.Count }
 }
 function Get-Bestanden {
   Start-Eol '-Lijst' {
@@ -926,7 +951,7 @@ function Get-Bestanden {
     $j = $json | Where-Object { $_.PSObject.Properties['Bestanden'] -or $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
     if (-not $j -or $j.Fout) {
       $script:ShareOk = $false; Update-Status
-      $m = if ($j.Fout) { "$($j.Fout)`n`nWat te doen: $($j.Uitleg)" } else { "Geen antwoord van eol_koppeling.ps1.`n$err" }
+      $m = if ($j.Fout) { "$(T $j.Fout)`n`n$(T 'Wat te doen:') $($j.Uitleg)" } else { "$(T 'Geen antwoord van eol_koppeling.ps1.')`n$err" }
       if (Show-Dialoog -Titel 'GDS-share' -Soort Warning -Kop 'Bestanden ophalen mislukt.' -Tekst $m -Ja 'Naar instellingen' -Nee 'Sluiten') { Show-ShareInstelling }
       return
     }
@@ -937,21 +962,21 @@ function Get-Bestanden {
       $r.Soort = $b.Soort; $r.SoortKleur = if ($b.Soort -eq 'ACC') { '#1F2D6C' } else { '#A9822A' }
       $r.Dealer = $b.Dealer; $r.Bestand = $b.Bestand; $r.Kb = "$($b.Kb)"
       $r.Datum = try { [datetime]::ParseExact($b.Datum, 'yyyy-MM-dd HH:mm', $null).ToString('dd-MM-yyyy HH:mm') } catch { $b.Datum }
-      $r.Aantal = if ($null -ne $b.Aantal) { "$($b.Aantal) $(if ($b.Soort -eq 'ACC') { 'klant(en)' } else { 'boeking(en)' })" } else { '?' }
+      $r.Aantal = if ($null -ne $b.Aantal) { if ($b.Soort -eq 'ACC') { T '{0} klant(en)' $b.Aantal } else { T '{0} boeking(en)' $b.Aantal } } else { '?' }
       if ($b.Administratie) { $nm = Get-AdminNaam "$($b.Administratie)"; $r.Administratie = "$($b.Administratie)$(if ($nm) { "  ·  $nm" })" } else { $r.Administratie = '-' }
-      $r.Kiesbaar = $true; $r.Status = 'Klaar om te verwerken'; $r.StatusKleur = '#5C6379'
-      if (-not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = 'Dealer niet ingesteld'; $r.StatusKleur = $Oranje }
-      elseif ($b.Fout) { $r.Kiesbaar = $false; $r.Status = "Onleesbaar: $($b.Fout)"; $r.StatusKleur = $Rood }
-      elseif ($b.TeRecent) { $r.Kiesbaar = $false; $r.Status = 'Nog aan het binnenkomen (< 2 min)'; $r.StatusKleur = $Oranje }
+      $r.Kiesbaar = $true; $r.Status = T 'Klaar om te verwerken'; $r.StatusKleur = '#5C6379'
+      if (-not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = T 'Dealer niet ingesteld'; $r.StatusKleur = $Oranje }
+      elseif ($b.Fout) { $r.Kiesbaar = $false; $r.Status = T 'Onleesbaar: {0}' $b.Fout; $r.StatusKleur = $Rood }
+      elseif ($b.TeRecent) { $r.Kiesbaar = $false; $r.Status = T 'Nog aan het binnenkomen (< 2 min)'; $r.StatusKleur = $Oranje }
       if ($r.Kiesbaar -and $script:LaatsteStatus.ContainsKey($b.Bestand)) { $s = $script:LaatsteStatus[$b.Bestand]; $r.Status = $s[0]; $r.StatusKleur = $s[1] }
       $r.add_PropertyChanged({ Update-Teller })
       $script:Rijen.Add($r)
     }
     $C.lblLeeg.Visibility = if ($script:Rijen.Count) { 'Collapsed' } else { 'Visible' }
-    if (-not $script:Rijen.Count) { $C.lblLeeg.Text = "Geen ACC- of MUT-bestanden in $($j.Map). Alles is verwerkt." }
+    if (-not $script:Rijen.Count) { $C.lblLeeg.Text = T 'Geen ACC- of MUT-bestanden in {0}. Alles is verwerkt.' $j.Map }
     Update-Teller
     Add-DealersUitBestanden; Update-Status
-    Set-Voet "$($script:Rijen.Count) bestand(en) in $($j.Map) - opgehaald om $((Get-Date).ToString('HH:mm'))"
+    Set-Voet (T '{0} bestand(en) in {1} - opgehaald om {2}' $script:Rijen.Count $j.Map $((Get-Date).ToString('HH:mm')))
   } 'Bestanden ophalen van de GDS-share'
 }
 
@@ -965,7 +990,7 @@ function Start-Verwerking([switch]$Proef) {
   if ($risico.Count) {
     $lijst = @($risico | Select-Object -First 6 | ForEach-Object { , @("$($_.Dealer)", "$($_.Bestand)") })
     $ok = Show-Dialoog -Titel 'Klantbestanden niet geselecteerd' -Soort Warning `
-      -Kop "$($risico.Count) $(if ($risico.Count -eq 1) { 'klantbestand is' } else { 'klantbestanden zijn' }) niet geselecteerd" `
+      -Kop $(if ($risico.Count -eq 1) { T '1 klantbestand is niet geselecteerd' } else { T '{0} klantbestanden zijn niet geselecteerd' $risico.Count }) `
       -Tekst "Je verwerkt boekingen zonder de klantbestanden van dezelfde dealer. Klanten die nieuw zijn in die bestanden, bestaan dan nog niet in Exact Online. Boekingen voor die klanten worden geweigerd." `
       -Lijst $lijst -Voetnoot 'Aanbevolen: selecteer de klantbestanden ook. Klanten worden altijd eerst verwerkt, daarna de boekingen.' `
       -Ja 'Toch verwerken' -Nee 'Annuleren' -GeenStandaard
@@ -976,16 +1001,16 @@ function Start-Verwerking([switch]$Proef) {
     $adm = @($k | ForEach-Object { "$($_.Administratie)" } | Select-Object -Unique | ForEach-Object {
       $code = ($_ -split '\s+', 2)[0]; $naam = Get-AdminNaam $code; if (-not $naam -and $_ -match '^\S+\s+(.+)$') { $naam = $Matches[1] }
       , @($code, $naam) })
-    $delen = @(); if ($a) { $delen += "$a $(if ($a -eq 1) { 'klantbestand' } else { 'klantbestanden' })" }; if ($m) { $delen += "$m $(if ($m -eq 1) { 'boekingsbestand' } else { 'boekingsbestanden' })" }
-    $ok = Show-Dialoog -Titel 'Naar Exact Online sturen' -Soort Upload -Kop "$($delen -join ' en ') verwerken" `
-      -Tekst "De gegevens worden doorgestuurd naar $(if ($adm.Count -eq 1) { 'deze administratie' } else { "deze $($adm.Count) administraties" }) in Exact Online:" `
+    $delen = @(); if ($a) { $delen += $(if ($a -eq 1) { T '1 klantbestand' } else { T '{0} klantbestanden' $a }) }; if ($m) { $delen += $(if ($m -eq 1) { T '1 boekingsbestand' } else { T '{0} boekingsbestanden' $m }) }
+    $ok = Show-Dialoog -Titel 'Naar Exact Online sturen' -Soort Upload -Kop (T '{0} verwerken' ($delen -join (T ' en '))) `
+      -Tekst $(if ($adm.Count -eq 1) { T 'De gegevens worden doorgestuurd naar deze administratie in Exact Online:' } else { T 'De gegevens worden doorgestuurd naar deze {0} administraties in Exact Online:' $adm.Count }) `
       -Lijst $adm -Voetnoot 'Verwerkte bestanden gaan naar de map Proceeded. Een bestand met een fout blijft staan en kan na correctie opnieuw verwerkt worden; wat al in Exact staat, wordt dan overgeslagen.' `
       -Ja 'Verwerken' -Nee 'Annuleren' -GeenStandaard
     if (-not $ok) { return }
   }
   $C.lstFouten.ItemsSource = $null; $C.btnMail.IsEnabled = $false; $C.btnProefBekijk.IsEnabled = $false; $C.btnKopieer.IsEnabled = $false
-  Set-Resultaat '#EEF0F7' '#5C6379' $(if ($Proef) { 'Proef bezig: er wordt niets gewijzigd in Exact ...' } else { 'Bezig met verwerken ...' })
-  foreach ($r in $k) { $r.Status = 'Wacht ...'; $r.StatusKleur = $Grijs }
+  Set-Resultaat '#EEF0F7' '#5C6379' $(if ($Proef) { T 'Proef bezig: er wordt niets gewijzigd in Exact ...' } else { T 'Bezig met verwerken ...' })
+  foreach ($r in $k) { $r.Status = T 'Wacht ...'; $r.StatusKleur = $Grijs }
   $namen = ($k | ForEach-Object Bestand) -join ';'
   $script:LaatsteRun = @{ Proef = [bool]$Proef; Bestanden = @($k | ForEach-Object Bestand) }
   Start-Eol "-Gui $(if ($Proef) { '-Proef ' })-Bestanden $(Quote $namen)" {
@@ -1001,13 +1026,13 @@ function Show-Resultaat($res, $code, $err) {
   if ($res) {
     foreach ($f in @($res.Fouten)) {
       $o = New-Object EolFout
-      $o.Kop = if ($f.Soort -eq 'Klant') { "Klant $($f.Wat)" } elseif ($f.Soort -in 'Verkoop', 'Memoriaal') { "$($f.Soort)boeking $($f.Wat)" } else { "$($f.Soort) $($f.Wat)".Trim() }
-      $o.Bestand = (@($f.Bestand, $(if ($f.Administratie) { "administratie $($f.Administratie)" })) | Where-Object { $_ }) -join '  ·  '
-      $o.Melding = $f.Melding; $o.Uitleg = $f.Uitleg
+      $o.Kop = switch ($f.Soort) { 'Klant' { T 'Klant {0}' $f.Wat } 'Verkoop' { T 'Verkoopboeking {0}' $f.Wat } 'Memoriaal' { T 'Memoriaalboeking {0}' $f.Wat } default { "$(T $f.Soort) $($f.Wat)".Trim() } }
+      $o.Bestand = (@($f.Bestand, $(if ($f.Administratie) { T 'administratie {0}' $f.Administratie })) | Where-Object { $_ }) -join '  ·  '
+      $o.Melding = T $f.Melding; $o.Uitleg = $f.Uitleg   # vaste meldingen vertaald; meldingen van Exact zoals Exact ze geeft
       $fouten.Add($o)
     }
   } else {
-    $o = New-Object EolFout; $o.Kop = 'De verwerking stopte onverwacht'; $o.Melding = if ($err) { $err } else { "Afsluitcode $code (zie verloop)" }; $o.Uitleg = 'Bekijk het verloop links. Zegt het je niets: stuur het door naar IT Partner.'
+    $o = New-Object EolFout; $o.Kop = T 'De verwerking stopte onverwacht'; $o.Melding = if ($err) { $err } else { T 'Afsluitcode {0} (zie verloop)' $code }; $o.Uitleg = T 'Bekijk het verloop links. Zegt het je niets: stuur het door naar IT Partner.'
     $fouten.Add($o)
   }
   $C.lstFouten.ItemsSource = $fouten
@@ -1015,31 +1040,33 @@ function Show-Resultaat($res, $code, $err) {
   $perBestand = @{}; if ($res) { foreach ($b in @($res.Bestanden)) { $perBestand[$b.Bestand] = $b } }
   foreach ($r in @($script:Rijen | Where-Object { $script:LaatsteRun.Bestanden -contains $_.Bestand })) {
     $b = $perBestand[$r.Bestand]
-    if (-not $b) { $r.Status = 'Niet verwerkt'; $r.StatusKleur = $Oranje }
-    elseif ($b.Fouten) { $r.Status = "$($b.Fouten) fout(en)$(if (-not $proef) { ' - blijft staan' })"; $r.StatusKleur = $Rood }
-    elseif ($proef) { $r.Status = 'Proef OK'; $r.StatusKleur = $Groen }
-    else { $r.Status = 'Verwerkt'; $r.StatusKleur = $Groen }
+    if (-not $b) { $r.Status = T 'Niet verwerkt'; $r.StatusKleur = $Oranje }
+    elseif ($b.Fouten) { $r.Status = $(if ($proef) { T '{0} fout(en)' $b.Fouten } else { T '{0} fout(en) - blijft staan' $b.Fouten }); $r.StatusKleur = $Rood }
+    elseif ($proef) { $r.Status = T 'Proef OK'; $r.StatusKleur = $Groen }
+    else { $r.Status = T 'Verwerkt'; $r.StatusKleur = $Groen }
     if ($b -and $b.Fouten) { $script:LaatsteStatus[$r.Bestand] = @($r.Status, $r.StatusKleur) } else { $script:LaatsteStatus.Remove($r.Bestand) }
     $r.Kies = $false
   }
   $nOk = @($perBestand.Values | Where-Object { -not $_.Fouten }).Count; $nFout = @($perBestand.Values | Where-Object { $_.Fouten }).Count
   $script:LaatsteResultaat = [pscustomobject]@{ Res = $res; Code = $code; Err = $err; Proef = $proef; Ok = $nOk; MetFout = $nFout; Fouten = $fouten; Tijd = Get-Date }
   if ($fouten.Count) {
-    Set-Resultaat '#FDECEB' '#8C1D17' "$(if ($proef) { 'Proef: ' })$($fouten.Count) fout(en) in $nFout bestand(en)$(if ($nOk) { ", $nOk bestand(en) $(if ($proef) { 'zonder fouten' } else { 'verwerkt' })" }). $(if (-not $proef) { 'Wat lukte, is geboekt; bestanden met fouten blijven staan en kunnen na correctie opnieuw.' })"
-  } elseif ($proef) { Set-Resultaat '#EEF0F7' '#1F2D6C' "Proef geslaagd: $nOk bestand(en) zonder fouten. Er is niets gewijzigd in Exact." }
-  else { Set-Resultaat '#E7F4EC' '#17683F' "Gelukt: $nOk bestand(en) verwerkt en naar Proceeded verplaatst." }
+    Set-Resultaat '#FDECEB' '#8C1D17' ("$(if ($proef) { T 'Proef: ' })$(T '{0} fout(en) in {1} bestand(en)' $fouten.Count $nFout)" +
+      $(if ($nOk) { ', ' + $(if ($proef) { T '{0} bestand(en) zonder fouten' $nOk } else { T '{0} bestand(en) verwerkt' $nOk }) }) + '. ' +
+      $(if (-not $proef) { T 'Wat lukte, is geboekt; bestanden met fouten blijven staan en kunnen na correctie opnieuw.' }))
+  } elseif ($proef) { Set-Resultaat '#EEF0F7' '#1F2D6C' (T 'Proef geslaagd: {0} bestand(en) zonder fouten. Er is niets gewijzigd in Exact.' $nOk) }
+  else { Set-Resultaat '#E7F4EC' '#17683F' (T 'Gelukt: {0} bestand(en) verwerkt en naar Proceeded verplaatst.' $nOk) }
   $C.btnLogOpen.IsEnabled = [bool]($res -and $res.Log -and (Test-Path $res.Log))
   $C.btnProefBekijk.IsEnabled = [bool]($res -and $res.ProefBestand -and (Test-Path $res.ProefBestand))
   $C.btnMail.IsEnabled = $true; $C.btnKopieer.IsEnabled = $true
   $duur = if ($null -ne $script:LaatsteDuur) { Format-Duur $script:LaatsteDuur } elseif ($res -and $res.Duur) { Format-Duur $res.Duur }
   if ($duur) { $script:LaatsteResultaat | Add-Member Duur $duur -Force
-    $C.txtResultaatSub.Text = "Klaar om $((Get-Date).ToString('HH:mm'))  ·  duurde $duur  ·  $(@($script:LaatsteRun.Bestanden).Count) bestand(en)"
+    $C.txtResultaatSub.Text = T 'Klaar om {0}  ·  duurde {1}  ·  {2} bestand(en)' $((Get-Date).ToString('HH:mm')) $duur @($script:LaatsteRun.Bestanden).Count
     $C.txtResultaatSub.Foreground = $C.txtResultaat.Foreground; $C.txtResultaatSub.Visibility = 'Visible' }
-  Set-Voet "Klaar in $duur.$(if ($res -and $res.DagRest) { " Exact API: nog $($res.DagRest) aanroepen vandaag." })"
+  Set-Voet "$(T 'Klaar in {0}.' $duur)$(if ($res -and $res.DagRest) { ' ' + (T 'Exact API: nog {0} aanroepen vandaag.' $res.DagRest) })"
   # automatisch mailen
   $cfg = $script:Cfg
   if (-not $proef -and $cfg.GuiMailAan -and (($fouten.Count -and $cfg.GuiMailFout) -or (-not $fouten.Count -and $cfg.GuiMailOk))) {
-    try { Send-ResultaatMail } catch { Show-Melding "Mail niet verstuurd: $($_.Exception.Message)" 'Mail' 'Warning' }
+    try { Send-ResultaatMail } catch { Show-Melding (T 'Mail niet verstuurd: {0}' $_.Exception.Message) 'Mail' 'Warning' }
   }
   if (-not $proef) { Get-Bestanden }   # verwerkte bestanden verdwijnen uit de lijst
 }
@@ -1048,29 +1075,29 @@ function Show-Resultaat($res, $code, $err) {
 function ConvertTo-Html([string]$s) { [Net.WebUtility]::HtmlEncode("$s") }
 function New-ResultaatHtml($r) {
   $kleur = if ($r.Fouten.Count) { '#B3261E' } else { '#17683F' }
-  $titel = if ($r.Fouten.Count) { "$($r.Fouten.Count) fout(en) bij het doorsturen naar Exact Online" } else { 'Doorsturen naar Exact Online gelukt' }
+  $titel = if ($r.Fouten.Count) { T '{0} fout(en) bij het doorsturen naar Exact Online' $r.Fouten.Count } else { T 'Doorsturen naar Exact Online gelukt' }
   $rijen = foreach ($f in $r.Fouten) {
     "<tr><td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top'><b>$(ConvertTo-Html $f.Kop)</b><br><span style='color:#5C6379;font-size:11px'>$(ConvertTo-Html $f.Bestand)</span></td>" +
     "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top;color:#8C1D17'>$((ConvertTo-Html $f.Melding) -replace "`r?`n", '<br>')</td>" +
     "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top'>$(ConvertTo-Html $f.Uitleg)</td></tr>"
   }
-  $tabel = if ($r.Fouten.Count) { "<table cellspacing='0' style='border-collapse:collapse;width:100%;font-size:13px'><tr style='background:#EEF0F7;color:#5C6379;text-align:left'><th style='padding:8px 10px'>Wat</th><th style='padding:8px 10px'>Melding van Exact</th><th style='padding:8px 10px'>Wat te doen</th></tr>$($rijen -join '')</table>" } else { '' }
+  $tabel = if ($r.Fouten.Count) { "<table cellspacing='0' style='border-collapse:collapse;width:100%;font-size:13px'><tr style='background:#EEF0F7;color:#5C6379;text-align:left'><th style='padding:8px 10px'>$(T 'Wat')</th><th style='padding:8px 10px'>$(T 'Melding van Exact')</th><th style='padding:8px 10px'>$(T 'Wat te doen')</th></tr>$($rijen -join '')</table>" } else { '' }
 @"
 <div style='font-family:Segoe UI,Arial,sans-serif;color:#1B2137;max-width:900px'>
  <div style='background:#1F2D6C;color:#fff;padding:16px 20px'><div style='font-size:18px;font-weight:600'>GDS &rarr; Exact Online</div><div style='color:#C9CFE6;font-size:12px'>$(ConvertTo-Html $Klant) &middot; $env:COMPUTERNAME &middot; $($r.Tijd.ToString('dd-MM-yyyy HH:mm'))</div></div>
  <div style='height:3px;background:$kleur'></div>
  <div style='padding:16px 20px;background:#fff;border:1px solid #E2E5EE;border-top:0'>
   <div style='font-size:16px;font-weight:600;color:$kleur;margin-bottom:6px'>$titel</div>
-  <p style='margin:0 0 14px 0'>$($r.Ok) bestand(en) verwerkt$(if ($r.MetFout) { ", $($r.MetFout) bestand(en) met fouten. Wat lukte, is geboekt; de bestanden met fouten blijven op de share staan en kunnen na correctie opnieuw verwerkt worden" }).</p>
+  <p style='margin:0 0 14px 0'>$(T '{0} bestand(en) verwerkt' $r.Ok)$(if ($r.MetFout) { ', ' + (T '{0} bestand(en) met fouten. Wat lukte, is geboekt; de bestanden met fouten blijven op de share staan en kunnen na correctie opnieuw verwerkt worden' $r.MetFout) }).</p>
   $tabel
-  <p style='color:#8188A0;font-size:11px;margin-top:16px'>Verstuurd door het programma Exact Online-koppeling (IT Partner). De volledige log zit in bijlage.</p>
+  <p style='color:#8188A0;font-size:11px;margin-top:16px'>$(T 'Verstuurd door het programma Exact Online-koppeling (IT Partner). De volledige log zit in bijlage.')</p>
  </div>
 </div>
 "@
 }
 function Send-OutlookMail([string]$aan, [string]$cc, [string]$onderwerp, [string]$html, [string[]]$bijlagen, [bool]$toon) {
-  if (-not $aan) { throw 'Vul bij Instellingen > Meldingen een adres in bij "Aan".' }
-  try { $ol = New-Object -ComObject Outlook.Application } catch { throw 'Outlook (klassiek) is niet geïnstalleerd of kan niet gestart worden voor deze Windows-gebruiker.' }
+  if (-not $aan) { throw (T 'Vul bij Instellingen > Meldingen een adres in bij "Aan".') }
+  try { $ol = New-Object -ComObject Outlook.Application } catch { throw (T 'Outlook (klassiek) is niet geïnstalleerd of kan niet gestart worden voor deze Windows-gebruiker.') }
   $m = $ol.CreateItem(0); $m.To = $aan; if ($cc) { $m.CC = $cc }; $m.Subject = $onderwerp; $m.HTMLBody = $html
   foreach ($b in $bijlagen) { if ($b -and (Test-Path $b)) { [void]$m.Attachments.Add($b) } }
   if ($toon) { $m.Display() } else { $m.Send() }
@@ -1078,21 +1105,21 @@ function Send-OutlookMail([string]$aan, [string]$cc, [string]$onderwerp, [string
 function Send-ResultaatMail {
   $r = $script:LaatsteResultaat; if (-not $r) { return }
   $cfg = $script:Cfg
-  $ond = if ($r.Fouten.Count) { "[$Klant] Exact Online: $($r.Fouten.Count) fout(en) bij het doorsturen" } else { "[$Klant] Exact Online: doorsturen gelukt" }
+  $ond = "[$Klant] Exact Online: " + $(if ($r.Fouten.Count) { T '{0} fout(en) bij het doorsturen' $r.Fouten.Count } else { T 'doorsturen gelukt' })
   $log = if ($r.Res -and $r.Res.Log) { $r.Res.Log } else { $null }
   Send-OutlookMail $cfg.GuiMailAan $cfg.GuiMailCc $ond (New-ResultaatHtml $r) @($log) ([bool]$cfg.GuiMailToon)
-  Set-Voet "Mail $(if ($cfg.GuiMailToon) { 'klaargezet in Outlook' } else { 'verstuurd' }) naar $($cfg.GuiMailAan)"
+  Set-Voet $(if ($cfg.GuiMailToon) { T 'Mail klaargezet in Outlook naar {0}' $cfg.GuiMailAan } else { T 'Mail verstuurd naar {0}' $cfg.GuiMailAan })
 }
 
 # ================================================================= vensters: inhoud / proef
 function ConvertTo-Tabel($rijen, [string[]]$kolommen) {
   $dt = New-Object Data.DataTable
-  foreach ($k in $kolommen) { [void]$dt.Columns.Add($k) }
+  foreach ($k in $kolommen) { [void]$dt.Columns.Add((T $k)) }   # kolomkop vertaald, waarde uit de eigenschap $k
   foreach ($r in @($rijen)) {
     $row = $dt.NewRow()
     foreach ($k in $kolommen) {
       $v = $r.$k
-      $row[$k] = if ($null -eq $v) { '' } elseif ($v -is [decimal] -or $v -is [double] -or ($k -match 'Bedrag' -and $v -is [ValueType])) { ([decimal]$v).ToString('N2', $NL) } else { "$v" }
+      $row[(T $k)] =if ($null -eq $v) { '' } elseif ($v -is [decimal] -or $v -is [double] -or ($k -match 'Bedrag' -and $v -is [ValueType])) { ([decimal]$v).ToString('N2', $NL) } else { "$v" }
     }
     $dt.Rows.Add($row)
   }
@@ -1127,28 +1154,28 @@ function Show-Inhoud {
   Start-Eol "-Lijst -Toon $(Quote $r.Bestand)" {
     param($json, $code, $err)
     $j = $json | Select-Object -Last 1
-    if (-not $j -or $j.Fout) { Show-Melding "Kon het bestand niet lezen.`n`n$(if ($j) { $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
+    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
     $r = $script:ToonRij
     if ($j.Soort -eq 'ACC') {
       $t = ConvertTo-Tabel $j.Klanten @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
-      Show-Detail $r.Bestand "Klanten (ACC) - dealer $($r.Dealer), administratie $($r.Administratie) - $(@($j.Klanten).Count) klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg." $t -Enkel
+      Show-Detail $r.Bestand (T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.' $r.Dealer $r.Administratie @($j.Klanten).Count) $t -Enkel
     } else {
       $script:ToonBoekingen = @($j.Boekingen)
-      $rij = foreach ($b in $script:ToonBoekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = $b.Soort; Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "LET OP: $($b.Controle)" } else { 'OK' }) } }
+      $rij = foreach ($b in $script:ToonBoekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = (T $b.Soort); Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "$(T 'LET OP:') $($b.Controle)" } else { 'OK' }) } }
       $t = ConvertTo-Tabel $rij @('Boekstuk', 'Soort', 'Dagboek', 'Datum', 'Klant', 'Omschrijving', 'Bedrag', 'Regels', 'Controle')
       $fout = @($script:ToonBoekingen | Where-Object { $_.Controle }).Count
-      Show-Detail $r.Bestand "Boekingen (MUT) - dealer $($r.Dealer), administratie $($r.Administratie) - $($script:ToonBoekingen.Count) boeking(en)$(if ($fout) { ", $fout met een probleem" }). Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief)." $t {
+      Show-Detail $r.Bestand ((T 'Boekingen (MUT) - dealer {0}, administratie {1} - {2} boeking(en)' $r.Dealer $r.Administratie $script:ToonBoekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief).')) $t {
         param($i, $g2, $tx)
         $g2.ItemsSource = (ConvertTo-Tabel $script:ToonBoekingen[$i].Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView
       }
     }
-  } "Inhoud van $($r.Bestand) lezen"
+  } (T 'Inhoud van {0} lezen' $r.Bestand)
 }
 function Show-ProefBoekingen {
   $p = $script:LaatsteResultaat.Res.ProefBestand
   $script:ProefLijst = @(Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json)
-  $rij = foreach ($b in $script:ProefLijst) { [pscustomobject]@{ Soort = $b.Soort; Boeking = $b.Sleutel; Datum = $b.Datum; Dagboek = $b.Dagboek; Dealer = $b.Dealer; Administratie = $b.Administratie; Bestand = $b.Bestand } }
-  Show-Detail 'Proefboekingen' "$($script:ProefLijst.Count) boeking(en) zoals ze naar Exact zouden gaan (er is niets verstuurd). Klik op een boeking voor de inhoud." (ConvertTo-Tabel $rij @('Soort', 'Boeking', 'Datum', 'Dagboek', 'Dealer', 'Administratie', 'Bestand')) {
+  $rij = foreach ($b in $script:ProefLijst) { [pscustomobject]@{ Soort = (T $b.Soort); Boeking = $b.Sleutel; Datum = $b.Datum; Dagboek = $b.Dagboek; Dealer = $b.Dealer; Administratie = $b.Administratie; Bestand = $b.Bestand } }
+  Show-Detail (T 'Proefboekingen') (T '{0} boeking(en) zoals ze naar Exact zouden gaan (er is niets verstuurd). Klik op een boeking voor de inhoud.' $script:ProefLijst.Count) (ConvertTo-Tabel $rij @('Soort', 'Boeking', 'Datum', 'Dagboek', 'Dealer', 'Administratie', 'Bestand')) {
     param($i, $g2, $tx)
     $tx.Text = $script:ProefLijst[$i].Body | ConvertTo-Json -Depth 8
   } -Tekst
@@ -1161,7 +1188,7 @@ function Update-Logs {
   if (Test-Path $map) {
     foreach ($f in @(Get-ChildItem $map -Filter 'eol-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 200)) {
       $it = New-Object Windows.Controls.ListBoxItem
-      $it.Content = "$($f.LastWriteTime.ToString('dd-MM-yyyy HH:mm'))   $(if ($f.Name -match 'proef') { 'proef' } else { '' })"
+      $it.Content = "$($f.LastWriteTime.ToString('dd-MM-yyyy HH:mm'))   $(if ($f.Name -match 'proef') { T 'proef' } else { '' })"
       $it.Tag = $f.FullName; $it.Padding = '8,5'
       [void]$C.lstLogs.Items.Add($it)
     }
@@ -1172,23 +1199,23 @@ function Update-Logs {
 function Open-ExactAanmelding {
   Save-Instellingen -Stil
   $cfg = $script:Cfg
-  if (-not $cfg.EolClientId) { throw 'Vul eerst de Client ID in (2).' }
-  $k = Get-ExactKluis; if (-not ($k -and $k.ClientSecret)) { throw 'Vul eerst het client secret in (2).' }
+  if (-not $cfg.EolClientId) { throw (T 'Vul eerst de Client ID in (2).') }
+  $k = Get-ExactKluis; if (-not ($k -and $k.ClientSecret)) { throw (T 'Vul eerst het client secret in (2).') }
   $url = "$($cfg.EolUrl)/api/oauth2/auth?client_id=$([uri]::EscapeDataString($cfg.EolClientId))&redirect_uri=$([uri]::EscapeDataString($cfg.EolRedirectUri))&response_type=code&force_login=1"
   Start-Process $url
-  Set-Voet 'Meld aan in de browser, sta de app toe en plak daarna de adresregel van de Volvo-pagina.'
+  Set-Voet (T 'Meld aan in de browser, sta de app toe en plak daarna de adresregel van de Volvo-pagina.')
 }
 function Invoke-Koppelen {
   $code = $C.txtCode.Text.Trim()
-  if ($code -notmatch 'code=' -and $code -notmatch '^[^\s/?&=]{30,}$') { throw 'Plak de volledige adresregel van de Volvo-pagina (met ?code=...).' }
+  if ($code -notmatch 'code=' -and $code -notmatch '^[^\s/?&=]{30,}$') { throw (T 'Plak de volledige adresregel van de Volvo-pagina (met ?code=...).') }
   Save-Instellingen -Stil
   Start-Eol "-SetupCode $(Quote $code)" {
     param($json, $code, $err)
     $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
-    if (-not $j) { Show-Melding "Koppelen mislukt.`n`n$err`n`nDe code is maar enkele minuten geldig en maar één keer bruikbaar: begin opnieuw bij a." 'Exact' 'Warning'; return }
+    if (-not $j) { Show-Melding "$(T 'Koppelen mislukt.')`n`n$err`n`n$(T 'De code is maar enkele minuten geldig en maar één keer bruikbaar: begin opnieuw bij a.')" 'Exact' 'Warning'; return }
     $C.txtCode.Clear()
     Set-AdminLijst $j
-    Show-Melding "Gekoppeld met Exact als $($j.Naam) ($($j.Gebruiker)).`n$(@($j.Administraties).Count) administratie(s) beschikbaar." 'Exact'
+    Show-Melding "$(T 'Gekoppeld met Exact als {0} ({1}).' $j.Naam $j.Gebruiker)`n$(T '{0} administratie(s) beschikbaar.' @($j.Administraties).Count)" 'Exact'
   } 'Koppelen met Exact'
 }
 function Set-AdminLijst($j) {
@@ -1205,31 +1232,31 @@ function Set-AdminLijst($j) {
 function Copy-Resultaat {
   $r = $script:LaatsteResultaat; if (-not $r) { return }
   $sb = New-Object Text.StringBuilder
-  [void]$sb.AppendLine("Exact Online-koppeling - $Klant - $($r.Tijd.ToString('dd-MM-yyyy HH:mm')) - $env:COMPUTERNAME")
-  [void]$sb.AppendLine($(if ($r.Proef) { 'Proef (er is niets gewijzigd in Exact)' } else { 'Verwerking naar Exact Online' }))
+  [void]$sb.AppendLine("$(T 'Exact Online-koppeling') - $Klant - $($r.Tijd.ToString('dd-MM-yyyy HH:mm')) - $env:COMPUTERNAME")
+  [void]$sb.AppendLine($(if ($r.Proef) { T 'Proef (er is niets gewijzigd in Exact)' } else { T 'Verwerking naar Exact Online' }))
   [void]$sb.AppendLine('')
   [void]$sb.AppendLine($C.txtResultaat.Text)
-  if ($r.PSObject.Properties['Duur'] -and $r.Duur) { [void]$sb.AppendLine("Duur: $($r.Duur)") }
+  if ($r.PSObject.Properties['Duur'] -and $r.Duur) { [void]$sb.AppendLine("$(T 'Duur:') $($r.Duur)") }
   if ($r.Res -and $r.Res.Bestanden) {
-    [void]$sb.AppendLine(''); [void]$sb.AppendLine('Bestanden:')
-    foreach ($b in @($r.Res.Bestanden)) { [void]$sb.AppendLine("  $($b.Bestand)  -  $(if ($b.Fouten) { "$($b.Fouten) fout(en)" } elseif ($r.Proef) { 'proef OK' } else { 'verwerkt' })") }
+    [void]$sb.AppendLine(''); [void]$sb.AppendLine((T 'Bestanden:'))
+    foreach ($b in @($r.Res.Bestanden)) { [void]$sb.AppendLine("  $($b.Bestand)  -  $(if ($b.Fouten) { T '{0} fout(en)' $b.Fouten } elseif ($r.Proef) { T 'proef OK' } else { T 'verwerkt' })") }
   }
   if ($r.Fouten.Count) {
-    [void]$sb.AppendLine(''); [void]$sb.AppendLine("Fouten ($($r.Fouten.Count)):")
+    [void]$sb.AppendLine(''); [void]$sb.AppendLine((T 'Fouten ({0}):' $r.Fouten.Count))
     $i = 0
     foreach ($f in $r.Fouten) {
       $i++; [void]$sb.AppendLine(''); [void]$sb.AppendLine("$i. $($f.Kop)")
       if ($f.Bestand) { [void]$sb.AppendLine("   $($f.Bestand)") }
-      if ($f.Melding) { [void]$sb.AppendLine("   Melding: $($f.Melding)") }
-      if ($f.Uitleg) { [void]$sb.AppendLine("   Wat te doen: $($f.Uitleg)") }
+      if ($f.Melding) { [void]$sb.AppendLine("   $(T 'Melding:') $($f.Melding)") }
+      if ($f.Uitleg) { [void]$sb.AppendLine("   $(T 'Wat te doen:') $($f.Uitleg)") }
     }
   }
-  if ($r.Res -and $r.Res.Log) { [void]$sb.AppendLine(''); [void]$sb.AppendLine("Volledige log: $($r.Res.Log)") }
+  if ($r.Res -and $r.Res.Log) { [void]$sb.AppendLine(''); [void]$sb.AppendLine("$(T 'Volledige log:') $($r.Res.Log)") }
   [Windows.Clipboard]::SetText($sb.ToString())
-  $C.icoKopieer.Text = [string][char]0xE73E; $C.lblKopieer.Text = 'Gekopieerd'
+  $C.icoKopieer.Text = [string][char]0xE73E; $C.lblKopieer.Text = T 'Gekopieerd'
   $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromSeconds(2)
-  $t.Add_Tick({ $C.icoKopieer.Text = [string][char]0xE8C8; $C.lblKopieer.Text = 'Kopiëren'; $this.Stop() }); $t.Start()
-  Set-Voet 'Resultaat gekopieerd naar het klembord.'
+  $t.Add_Tick({ $C.icoKopieer.Text = [string][char]0xE8C8; $C.lblKopieer.Text = T 'Kopiëren'; $this.Stop() }); $t.Start()
+  Set-Voet (T 'Resultaat gekopieerd naar het klembord.')
 }
 
 # ================================================================= updates via GitHub
@@ -1250,7 +1277,7 @@ function New-WebClient {
 function Read-Release([string]$json) {
   $j = $json | ConvertFrom-Json
   $zip = @($j.assets | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
-  if (-not $zip) { throw 'De release op GitHub heeft geen zip-bestand.' }
+  if (-not $zip) { throw (T 'De release op GitHub heeft geen zip-bestand.') }
   [pscustomobject]@{ Versie = ConvertTo-Versie $j.tag_name; Tag = $j.tag_name; Notities = "$($j.body)"; Url = $zip.browser_download_url; Naam = $zip.name
                      Sha256 = if ("$($zip.digest)" -match '^sha256:([0-9a-fA-F]{64})$') { $Matches[1].ToLower() } else { '' }; Datum = $j.published_at }
 }
@@ -1258,9 +1285,9 @@ function Test-Update([switch]$Handmatig) {
   if ($script:Cfg.UpdateUit -and -not $Handmatig) { return }
   if ($script:UpdateTaak) { return }
   $url = "https://api.github.com/repos/$UpdateRepo/releases/latest"
-  if ($Handmatig) { Set-Voet 'Zoeken naar een nieuwe versie ...' }
+  if ($Handmatig) { Set-Voet (T 'Zoeken naar een nieuwe versie ...') }
   try { $wc = New-WebClient; $script:UpdateTaak = $wc.DownloadStringTaskAsync($url) }
-  catch { if ($Handmatig) { Show-Melding "Kon niet controleren op updates.`n`n$($_.Exception.Message)" 'Updates' 'Warning' }; return }
+  catch { if ($Handmatig) { Show-Melding "$(T 'Kon niet controleren op updates.')`n`n$($_.Exception.Message)" 'Updates' 'Warning' }; return }
   $script:UpdateStart = Get-Date; $script:UpdateHandmatig = [bool]$Handmatig
   $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(250)
   $t.Add_Tick({
@@ -1268,30 +1295,36 @@ function Test-Update([switch]$Handmatig) {
     if (-not $taak.IsCompleted -and ((Get-Date) - $script:UpdateStart).TotalSeconds -lt 8) { return }
     $this.Stop(); $script:UpdateTaak = $null
     try {
-      if (-not $taak.IsCompleted) { throw 'GitHub antwoordt niet (time-out).' }
+      if (-not $taak.IsCompleted) { throw (T 'GitHub antwoordt niet (time-out).') }
       if ($taak.IsFaulted) { throw $taak.Exception.GetBaseException() }
       $rel = Read-Release $taak.Result
       if ($rel.Versie -gt (ConvertTo-Versie $script:Versie)) { Invoke-UpdateVraag $rel }
-      elseif ($Handmatig) { Set-Voet 'Klaar.'; Show-Dialoog -Titel 'Updates' -Kop 'Je gebruikt de nieuwste versie' -Tekst "Versie $($script:Versie) is de meest recente versie." | Out-Null }
+      elseif ($Handmatig) { Set-Voet (T 'Klaar.'); Show-Dialoog -Titel 'Updates' -Kop 'Je gebruikt de nieuwste versie' -Tekst (T 'Versie {0} is de meest recente versie.' $script:Versie) | Out-Null }
     } catch {
-      $m = $_.Exception.Message; if ($m -match '\(404\)') { $m = 'Er is nog geen versie gepubliceerd op GitHub.' }
-      if ($Handmatig) { Set-Voet 'Klaar.'; Show-Melding "Kon niet controleren op updates.`n`n$m" 'Updates' 'Warning' }
+      $m = $_.Exception.Message; if ($m -match '\(404\)') { $m = T 'Er is nog geen versie gepubliceerd op GitHub.' }
+      if ($Handmatig) { Set-Voet (T 'Klaar.'); Show-Melding "$(T 'Kon niet controleren op updates.')`n`n$m" 'Updates' 'Warning' }
     }
   })
   $t.Start()
 }
 function Invoke-UpdateVraag($rel) {
-  $notes = (($rel.Notities -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12) -join "`n").Trim()
-  if (-not $notes) { $notes = 'Verbeteringen en foutoplossingen.' }
-  $ok = Show-Dialoog -Titel 'Nieuwe versie' -Soort Update -Kop "Versie $($rel.Versie) is beschikbaar" `
-    -Tekst "Je gebruikt versie $($script:Versie).`n`nWat is er nieuw:`n$notes" `
+  # Release-notities mogen per taal een blok hebben ("## nl", "## fr", "## en"): dan enkel het blok van deze taal tonen
+  $tekst = "$($rel.Notities)"
+  $patroon = '(?ms)^##\s*{0}\s*$(.*?)(?=^##\s*\w\w\s*$|\z)'
+  $blok = [regex]::Match($tekst, ($patroon -f $script:Taal))
+  if (-not $blok.Success) { $blok = [regex]::Match($tekst, ($patroon -f 'nl')) }
+  if ($blok.Success) { $tekst = $blok.Groups[1].Value }
+  $notes = (($tekst -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12) -join "`n").Trim()
+  if (-not $notes) { $notes = T 'Verbeteringen en foutoplossingen.' }
+  $ok = Show-Dialoog -Titel 'Nieuwe versie' -Soort Update -Kop (T 'Versie {0} is beschikbaar' $rel.Versie) `
+    -Tekst "$(T 'Je gebruikt versie {0}.' $script:Versie)`n`n$(T 'Wat is er nieuw:')`n$notes" `
     -Voetnoot 'Het programma sluit even af en start daarna vanzelf opnieuw. Je instellingen, de Exact-koppeling en het logboek blijven behouden.' `
     -Ja 'Nu bijwerken' -Nee 'Later'
   if ($ok) { Install-Update $rel }
 }
 function Install-Update($rel) {
-  if ($script:Proc) { Show-Melding "Er loopt nog een verwerking.`n`nWacht tot ze klaar is en probeer dan opnieuw." 'Bijwerken' 'Warning'; return }
-  Set-Voet "Versie $($rel.Versie) downloaden ..."; $W.Cursor = 'Wait'
+  if ($script:Proc) { Show-Melding "$(T 'Er loopt nog een verwerking.')`n`n$(T 'Wacht tot ze klaar is en probeer dan opnieuw.')" 'Bijwerken' 'Warning'; return }
+  Set-Voet (T 'Versie {0} downloaden ...' $rel.Versie); $W.Cursor = 'Wait'
   try {
     $map = Join-Path ([IO.Path]::GetTempPath()) "eol-update-$($rel.Versie)-$PID"
     Remove-Item -Recurse -Force $map -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $map | Out-Null
@@ -1299,23 +1332,23 @@ function Install-Update($rel) {
     (New-WebClient).DownloadFile($rel.Url, $zip)
     if ($rel.Sha256) {
       $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-      if ($h -ne $rel.Sha256) { throw "Het gedownloade bestand is niet in orde (controlegetal klopt niet). Er is niets gewijzigd." }
+      if ($h -ne $rel.Sha256) { throw (T 'Het gedownloade bestand is niet in orde (controlegetal klopt niet). Er is niets gewijzigd.') }
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $uit = Join-Path $map 'uit'; [IO.Compression.ZipFile]::ExtractToDirectory($zip, $uit)
     $nieuw = Get-ChildItem $uit -Recurse -Filter 'eol_koppeling.ps1' | Select-Object -First 1
-    if (-not $nieuw) { throw 'De download bevat het programma niet. Er is niets gewijzigd.' }
+    if (-not $nieuw) { throw (T 'De download bevat het programma niet. Er is niets gewijzigd.') }
     $bron = Split-Path $nieuw.FullName -Parent
     $updater = Join-Path $map 'bijwerken.ps1'
     # liefst het updatescript uit de nieuwe versie, anders het huidige
     $upd = @((Join-Path $bron 'eol_update.ps1'), (Join-Path $Scripts 'eol_update.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $upd) { throw 'Het updatescript ontbreekt. Er is niets gewijzigd.' }
+    if (-not $upd) { throw (T 'Het updatescript ontbreekt. Er is niets gewijzigd.') }
     Copy-Item $upd $updater
     $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$updater`" -Bron `"$bron`" -Doel `"$Root`" -WachtOp $PID -Versie `"$($rel.Versie)`" -Vorige `"$($script:Versie)`""
     Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arg -WindowStyle Hidden
     $script:UpdateBezig = $true
     $W.Close()
-  } catch { $W.Cursor = $null; Set-Voet 'Bijwerken mislukt.'; Show-Melding "Bijwerken is niet gelukt.`n`n$($_.Exception.Message)" 'Bijwerken' 'Error' }
+  } catch { $W.Cursor = $null; Set-Voet (T 'Bijwerken mislukt.'); Show-Melding "$(T 'Bijwerken is niet gelukt.')`n`n$($_.Exception.Message)" 'Bijwerken' 'Error' }
 }
 
 # ================================================================= knoppen
@@ -1363,22 +1396,22 @@ $C.btnAdmins.Add_Click({ Invoke-Veilig {
     $f = $json | Where-Object { $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
     if ($f) {
       Update-Status
-      $txt = "$($f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`nWat te doen: $($f.Uitleg)" })
+      $txt = "$(T $f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`n$(T 'Wat te doen:') $($f.Uitleg)" })
       if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
       return
     }
     $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
-    if (-not $j) { Show-Melding "Administraties ophalen mislukt.`n`n$err" 'Exact' 'Warning'; return }
+    if (-not $j) { Show-Melding "$(T 'Administraties ophalen mislukt.')`n`n$err" 'Exact' 'Warning'; return }
     Set-AdminLijst $j
   } 'Administraties ophalen' } })
 $C.btnDealerPlus.Add_Click({ $r = New-Object EolDealerRij; $r.Dealer = ''; $r.Administratie = ''; $script:Dealers.Add($r); $C.dgDealers.SelectedItem = $r })
 $C.btnDealerMin.Add_Click({ $r = $C.dgDealers.SelectedItem; if ($r -is [EolDealerRij]) { [void]$script:Dealers.Remove($r) } })
 $C.btnTestmail.Add_Click({ Invoke-Veilig {
   Save-Instellingen -Stil
-  $f = New-Object EolFout; $f.Kop = 'Klant 000000 VOORBEELD'; $f.Bestand = 'ACC_000000_01_TEST.xml  ·  administratie 0'; $f.Melding = 'Dit is een testmail: er is niets misgelopen.'; $f.Uitleg = 'Niets te doen.'
+  $f = New-Object EolFout; $f.Kop = T 'Klant {0}' '000000 VOORBEELD'; $f.Bestand = "ACC_000000_01_TEST.xml  ·  $(T 'administratie {0}' 0)"; $f.Melding = T 'Dit is een testmail: er is niets misgelopen.'; $f.Uitleg = T 'Niets te doen.'
   $r = [pscustomobject]@{ Res = $null; Ok = 0; MetFout = 0; Fouten = @($f); Tijd = Get-Date }
-  Send-OutlookMail $script:Cfg.GuiMailAan $script:Cfg.GuiMailCc "[$Klant] Exact Online-koppeling: testmail" (New-ResultaatHtml $r) @() ([bool]$script:Cfg.GuiMailToon)
-  Set-Voet 'Testmail klaargezet/verstuurd via Outlook.'
+  Send-OutlookMail $script:Cfg.GuiMailAan $script:Cfg.GuiMailCc "[$Klant] $(T 'Exact Online-koppeling'): $(T 'testmail')" (New-ResultaatHtml $r) @() ([bool]$script:Cfg.GuiMailToon)
+  Set-Voet (T 'Testmail klaargezet/verstuurd via Outlook.')
 } })
 $C.btnLogsVernieuw.Add_Click({ Update-Logs })
 $C.btnLogsMap.Add_Click({ Start-Process explorer.exe -ArgumentList (Quote (Join-Path $Root 'logs')) })
@@ -1392,11 +1425,36 @@ $W.Add_Closing({
   }
 })
 
+# ================================================================= taal
+# Taal wijzigen = instellingen bewaren (wat op het scherm staat), Taal in eol_instellingen.psd1 zetten en het
+# programma opnieuw starten (alle teksten worden bij het opbouwen van het venster vertaald).
+function Set-Taal([string]$nieuw) {
+  if (-not $script:EolTalen.Contains($nieuw) -or $nieuw -eq $script:Taal) { return }
+  if ($script:Proc) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.'; return }
+  try { Save-Instellingen -Stil } catch {}   # onvolledige instellingen mogen het wisselen niet tegenhouden
+  $h = @{}; if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in $o.Keys) { $h[$k] = $o[$k] } }
+  $h.Taal = $nieuw
+  Save-InstellingenBestand $h
+  $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Tab $($C.tabs.SelectedIndex)"
+  Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arg -WorkingDirectory $Scripts -WindowStyle Hidden
+  $script:UpdateBezig = $true; $W.Close()
+}
+$C.lblTaal.Text = $script:Taal.ToUpper()
+$menu = New-Object Windows.Controls.ContextMenu
+foreach ($t in $script:EolTalen.Keys) {
+  $mi = New-Object Windows.Controls.MenuItem; $mi.Header = $script:EolTalen[$t]; $mi.Tag = $t; $mi.IsCheckable = $true; $mi.IsChecked = ($t -eq $script:Taal)
+  $mi.Add_Click({ Invoke-Veilig { Set-Taal $this.Tag } }); [void]$menu.Items.Add($mi)
+}
+$C.btnTaal.ContextMenu = $menu
+$C.btnTaal.Add_Click({ $C.btnTaal.ContextMenu.PlacementTarget = $C.btnTaal; $C.btnTaal.ContextMenu.Placement = 'Bottom'; $C.btnTaal.ContextMenu.IsOpen = $true })
+foreach ($t in $script:EolTalen.Keys) { $it = New-Object Windows.Controls.ComboBoxItem; $it.Content = $script:EolTalen[$t]; $it.Tag = $t; [void]$C.cmbTaal.Items.Add($it); if ($t -eq $script:Taal) { $C.cmbTaal.SelectedItem = $it } }
+$C.cmbTaal.Add_SelectionChanged({ $it = $C.cmbTaal.SelectedItem; if ($it) { Invoke-Veilig { Set-Taal $it.Tag } } })
+
 # ================================================================= start
 Show-Instellingen
 Update-Status
 Update-Teller
-$C.lblVersie.Text = "Versie $($script:Versie)"
+$C.lblVersie.Text = T 'Versie {0}' $script:Versie
 if ($Tab) { $C.tabs.SelectedIndex = [int]$Tab }
 
 if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophalen / proef, PNG bewaren, sluiten

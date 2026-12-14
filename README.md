@@ -16,6 +16,7 @@ Elke dealer (dealernummer in de bestandsnaam) boekt in zijn eigen Exact-administ
 | `scripts/eol_koppeling.ps1` | De koppeling zelf (ook voor de geplande taak). `Get-Help .\eol_koppeling.ps1 -Full` |
 | `scripts/eol_gui.ps1` | Programma met vensters voor de gebruiker: bestanden bekijken/aanvinken, proef, naar Exact, fouten met uitleg, instellingen, logboek |
 | `scripts/installeer_eol.ps1` + `Installeer.cmd` | Installatie naar `C:\Tools\<Klant>EOL` + snelkoppeling op het bureaublad |
+| `scripts/eol_taal.ps1` | Vertalingen NL/FR/EN (programma, foutuitleg, mail, installer). Taal = `Taal` in `eol_instellingen.psd1`, te kiezen bij installatie en in het programma. Logboeken blijven Nederlands. Bestand UTF-8 **met BOM** houden |
 | `scripts/DmsAuth.ps1` | Gedeeld: share verbinden met eigen gebruiker (fout 1219), mail |
 | `scripts/maak_taak_eol.ps1` | Geplande taak |
 | `scripts/zet_sharewachtwoord.ps1` | Share-wachtwoord zonder GUI |
