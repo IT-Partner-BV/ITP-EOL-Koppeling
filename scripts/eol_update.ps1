@@ -25,6 +25,19 @@ $log = Join-Path $logMap "update-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
 function Write-Log([string]$t) { Add-Content -Path $log -Value "$(Get-Date -Format 'HH:mm:ss')  $t" -Encoding UTF8 }
 $scripts = Join-Path $Doel 'scripts'
 $gui = Join-Path $scripts 'eol_gui.ps1'
+# Map recursief kopieren zonder robocopy (geeft op RDS/UNC soms enkel code 16 zonder uitleg); per bestand 3 pogingen
+function Copy-Map([string]$Van, [string]$Naar) {
+  $van = (Get-Item -LiteralPath $Van).FullName.TrimEnd('\')
+  New-Item -ItemType Directory -Force -Path $Naar | Out-Null
+  foreach ($f in @(Get-ChildItem -LiteralPath $van -Recurse -File -Force)) {
+    $d = Join-Path $Naar $f.FullName.Substring($van.Length + 1)
+    $m = Split-Path $d; if (-not (Test-Path -LiteralPath $m)) { New-Item -ItemType Directory -Force -Path $m | Out-Null }
+    for ($i = 1; ; $i++) {
+      try { Copy-Item -LiteralPath $f.FullName -Destination $d -Force -ErrorAction Stop; break }
+      catch { if ($i -ge 3) { throw "kopiëren van $($f.Name) mislukt: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 700 }
+    }
+  }
+}
 function Start-Programma { Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$gui`"" -WorkingDirectory $scripts }
 
 Write-Log "Bijwerken van versie $Vorige naar $Versie"
@@ -53,14 +66,13 @@ try {
 
   # 3. kopiëren
   try {
-    & robocopy $Bron $scripts /E /R:3 /W:2 /NJH /NJS /NP /NFL /NDL | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "kopiëren mislukt (robocopy $LASTEXITCODE)" }
+    Copy-Map $Bron $scripts
     $inst = Join-Path (Split-Path $Bron -Parent) 'Installeer.cmd'
     if (Test-Path $inst) { Copy-Item $inst (Join-Path $Doel 'Installeer.cmd') -Force }
     Get-ChildItem $scripts -Recurse -File | Unblock-File
   } catch {
     Write-Log "  FOUT: $($_.Exception.Message) - backup terugzetten"
-    & robocopy $bk $scripts /E /R:3 /W:2 /NJH /NJS /NP /NFL /NDL | Out-Null
+    try { Copy-Map $bk $scripts } catch { Write-Log "  backup terugzetten mislukt: $($_.Exception.Message)" }
     throw
   }
   Write-Log "Klaar: versie $(Get-Content (Join-Path $scripts 'versie.txt') -TotalCount 1 -ErrorAction SilentlyContinue)"

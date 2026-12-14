@@ -339,16 +339,12 @@ function Install-Eol {
   # Enkel de onderdelen van het programma kopiëren (scripts, Installeer.cmd, klant.psd1), nooit de hele map waarin het
   # pakket staat: is de zip rechtstreeks in Downloads uitgepakt, dan blijft de rest van Downloads waar ze is.
   if ($bron.TrimEnd('\') -ne $Doel.TrimEnd('\')) {
-    New-Item -ItemType Directory -Force (Join-Path $Doel 'scripts') | Out-Null
-    $arg = @((Join-Path $bron 'scripts'), (Join-Path $Doel 'scripts'), '/E', '/NJH', '/NJS', '/NP', '/NFL', '/NDL', '/R:2', '/W:2')
-    $p = Start-Process robocopy -ArgumentList ($arg | ForEach-Object { if ($_ -match '\s') { "`"$($_.TrimEnd('\'))`"" } else { $_ } }) -WindowStyle Hidden -PassThru
-    while (-not $p.HasExited) { $W.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background); Start-Sleep -Milliseconds 50 }
-    if ($p.ExitCode -ge 8) { throw (T 'Kopiëren mislukt (robocopy {0})' $p.ExitCode) }
-    $cmd = Join-Path $bron 'Installeer.cmd'; if (Test-Path $cmd) { Copy-Item $cmd $Doel -Force }
+    Copy-EolMap (Join-Path $bron 'scripts') (Join-Path $Doel 'scripts')
+    $cmd = Join-Path $bron 'Installeer.cmd'; if (Test-Path -LiteralPath $cmd) { Copy-Item -LiteralPath $cmd -Destination $Doel -Force }
     # klant.psd1 van het pakket enkel bij een nieuwe installatie (een bestaande blijft zoals ze is)
-    $kpBron = Join-Path $bron 'klant.psd1'; if ((Test-Path $kpBron) -and -not (Test-Path (Join-Path $Doel 'klant.psd1'))) { Copy-Item $kpBron $Doel }
+    $kpBron = Join-Path $bron 'klant.psd1'; if ((Test-Path -LiteralPath $kpBron) -and -not (Test-Path -LiteralPath (Join-Path $Doel 'klant.psd1'))) { Copy-Item -LiteralPath $kpBron -Destination $Doel }
   }
-  Get-ChildItem (Join-Path $Doel 'scripts') -Recurse -File | Unblock-File
+  Get-ChildItem -LiteralPath (Join-Path $Doel 'scripts') -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 
   Show-Stap (T 'Taal instellen ...')   # Taal = '..' in eol_instellingen.psd1 (de rest van het bestand blijft zoals het is)
   $r = "  Taal = '$($script:Taal)'"

@@ -28,6 +28,22 @@ function Register-EolInstallatie([string]$Doel, [string]$Naam) {
   }
 }
 
+function Copy-EolMap([string]$Van, [string]$Naar) {
+  # Map recursief kopieren (klein: de scripts). Geen robocopy: dat geeft op sommige servers (RDS, UNC-paden) enkel een
+  # foutcode (16) zonder uitleg. Per bestand tot 3 pogingen (bestand even in gebruik); bij een fout: welk bestand en waarom.
+  if (-not (Test-Path -LiteralPath $Van)) { throw "Map niet gevonden: $Van" }
+  $van = (Get-Item -LiteralPath $Van).FullName.TrimEnd('\')
+  New-Item -ItemType Directory -Force -Path $Naar | Out-Null
+  foreach ($f in @(Get-ChildItem -LiteralPath $van -Recurse -File -Force)) {
+    $doelBestand = Join-Path $Naar $f.FullName.Substring($van.Length + 1)
+    $map = Split-Path $doelBestand; if (-not (Test-Path -LiteralPath $map)) { New-Item -ItemType Directory -Force -Path $map | Out-Null }
+    for ($i = 1; ; $i++) {
+      try { Copy-Item -LiteralPath $f.FullName -Destination $doelBestand -Force -ErrorAction Stop; break }
+      catch { if ($i -ge 3) { throw "Kopieren van $($f.FullName) naar $doelBestand mislukt: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 700 }
+    }
+  }
+}
+
 function Unregister-EolInstallatie([string]$Doel) {
   # enkel weghalen als het over deze installatie gaat
   $gelijk = { param($a) "$a".TrimEnd('\') -eq "$Doel".TrimEnd('\') }
