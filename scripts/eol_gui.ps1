@@ -185,6 +185,73 @@ $Stijl = @'
     </ControlTemplate></Setter.Value></Setter>
   </Trigger></Style.Triggers>
 </Style>
+<!-- keuzelijst (ComboBox): wit met afgeronde rand en chevron, uitklaplijst als kaart met schaduw -->
+<Style x:Key="CmbKnop" TargetType="ToggleButton">
+  <Setter Property="Focusable" Value="False"/><Setter Property="ClickMode" Value="Press"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
+    <Border x:Name="b" Background="White" BorderBrush="#C9CFE6" BorderThickness="1" CornerRadius="4">
+      <TextBlock x:Name="pijl" FontFamily="Segoe MDL2 Assets" Text="&#xE70D;" FontSize="10" Foreground="#5C6379" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#1F2D6C"/><Setter TargetName="pijl" Property="Foreground" Value="#1F2D6C"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#1F2D6C"/><Setter TargetName="pijl" Property="Text" Value="&#xE70E;"/><Setter TargetName="pijl" Property="Foreground" Value="#1F2D6C"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+<Style TargetType="ComboBox">
+  <Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/><Setter Property="Padding" Value="10,5,30,5"/>
+  <Setter Property="MinHeight" Value="28"/><Setter Property="Cursor" Value="Hand"/><Setter Property="MaxDropDownHeight" Value="320"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid>
+      <ToggleButton Style="{StaticResource CmbKnop}" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"/>
+      <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                        ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+      <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade" VerticalOffset="3">
+        <Border Margin="0,0,10,12" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                Background="White" BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="6" Padding="4">
+          <Border.Effect><DropShadowEffect Color="#16204D" BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.16"/></Border.Effect>
+          <ScrollViewer><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+        </Border>
+      </Popup>
+    </Grid>
+    <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+<Style TargetType="ComboBoxItem">
+  <Setter Property="Padding" Value="10,7"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+    <Border x:Name="b" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="#D8DEF2"/><Setter Property="Foreground" Value="#1F2D6C"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="#EEF0F7"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+<!-- uitklapmenu (taalknop) in dezelfde stijl -->
+<Style x:Key="Menu" TargetType="ContextMenu">
+  <Setter Property="HasDropShadow" Value="False"/><Setter Property="VerticalOffset" Value="4"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+    <Border Margin="0,0,10,12" Background="White" BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="6" Padding="4">
+      <Border.Effect><DropShadowEffect Color="#16204D" BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.16"/></Border.Effect>
+      <StackPanel IsItemsHost="True"/>
+    </Border>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
+<Style x:Key="MenuRegel" TargetType="MenuItem">
+  <Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+    <Border x:Name="b" Background="Transparent" CornerRadius="4" Padding="10,7" MinWidth="160">
+      <DockPanel>
+        <TextBlock x:Name="v" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Text="&#xE73E;" FontSize="11" Foreground="#1F2D6C" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Hidden"/>
+        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="#EEF0F7"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="v" Property="Visibility" Value="Visible"/><Setter Property="Foreground" Value="#1F2D6C"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+</Style>
 '@
 
 $HoofdXaml = @'
@@ -460,7 +527,7 @@ $HoofdXaml = @'
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="7. Taal"/>
           <TextBlock Style="{StaticResource Uitleg}" Text="Taal van het programma, de uitleg bij fouten en de mails. Het programma start opnieuw in de gekozen taal. De logboeken blijven in het Nederlands."/>
-          <ComboBox x:Name="cmbTaal" Width="200" HorizontalAlignment="Left" FontSize="13" Padding="8,5"/>
+          <ComboBox x:Name="cmbTaal" Width="220" HorizontalAlignment="Left"/>
          </StackPanel>
         </Border>
        </StackPanel>
@@ -1440,9 +1507,9 @@ function Set-Taal([string]$nieuw) {
   $script:UpdateBezig = $true; $W.Close()
 }
 $C.lblTaal.Text = $script:Taal.ToUpper()
-$menu = New-Object Windows.Controls.ContextMenu
+$menu = New-Object Windows.Controls.ContextMenu; $menu.Style = $W.FindResource('Menu')
 foreach ($t in $script:EolTalen.Keys) {
-  $mi = New-Object Windows.Controls.MenuItem; $mi.Header = $script:EolTalen[$t]; $mi.Tag = $t; $mi.IsCheckable = $true; $mi.IsChecked = ($t -eq $script:Taal)
+  $mi = New-Object Windows.Controls.MenuItem; $mi.Header = $script:EolTalen[$t]; $mi.Tag = $t; $mi.IsCheckable = $true; $mi.IsChecked = ($t -eq $script:Taal); $mi.Style = $W.FindResource('MenuRegel')
   $mi.Add_Click({ Invoke-Veilig { Set-Taal $this.Tag } }); [void]$menu.Items.Add($mi)
 }
 $C.btnTaal.ContextMenu = $menu
@@ -1499,6 +1566,19 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
     foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq @($script:Rijen | Where-Object Kiesbaar)[0].Dealer) { $r.Kies = $true } }
     if ($env:EOL_GUI_TEST -match 'echt' -and -not $script:DlgSchermafdruk) { function Show-Dialoog { $true } }
     Start-Verwerking -Proef:($env:EOL_GUI_TEST -match 'proef'); Wait-Gui; Wait-Gui
+  }
+  if ($env:EOL_GUI_TEST -eq 'keuzelijst') {   # uitgeklapte keuzelijst (dealers) en taalmenu apart als PNG (popups staan in een eigen venster)
+    function Save-Element($el, $pad) {
+      $el.UpdateLayout(); $b = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$el.ActualWidth, [int]$el.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+      $b.Render($el); $e = New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($b)); $f = [IO.File]::Create($pad); $e.Save($f); $f.Close()
+    }
+    $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+    $cmb = $null; $stack = @($C.dgDealers); while ($stack.Count -and -not $cmb) { $x = $stack[0]; $stack = @($stack | Select-Object -Skip 1)
+      if ($x -is [Windows.Controls.ComboBox]) { $cmb = $x } else { for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($x); $i++) { $stack += [Windows.Media.VisualTreeHelper]::GetChild($x, $i) } } }
+    if ($cmb) { $cmb.IsDropDownOpen = $true; $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle'); Start-Sleep -Milliseconds 400; $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+      Save-Element $cmb.Template.FindName('PART_Popup', $cmb).Child ($Schermafdruk -replace '\.png$', '-uitklap.png'); $cmb.IsDropDownOpen = $false }
+    $m = $C.btnTaal.ContextMenu; $m.PlacementTarget = $C.btnTaal; $m.IsOpen = $true; $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle'); Start-Sleep -Milliseconds 300
+    Save-Element $m ($Schermafdruk -replace '\.png$', '-menu.png'); $m.IsOpen = $false
   }
   $W.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
   $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$W.ActualWidth, [int]$W.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
