@@ -129,11 +129,11 @@ $Stijl = @'
 </Style>
 <Style x:Key="KaartTitel" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#1F2D6C"/><Setter Property="Margin" Value="0,0,0,2"/></Style>
 <Style x:Key="Uitleg" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,0,10"/></Style>
-<Style x:Key="Lbl" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="Margin" Value="0,8,0,3"/></Style>
+<Style x:Key="Lbl" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#5C6379"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,8,0,3"/></Style>
 <Style x:Key="Ico" TargetType="TextBlock"><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
 <Style TargetType="TextBox"><Setter Property="Padding" Value="6,5"/><Setter Property="BorderBrush" Value="#C9CFE6"/><Setter Property="FontSize" Value="13"/></Style>
 <Style TargetType="PasswordBox"><Setter Property="Padding" Value="6,5"/><Setter Property="BorderBrush" Value="#C9CFE6"/><Setter Property="FontSize" Value="13"/></Style>
-<Style TargetType="CheckBox"><Setter Property="Margin" Value="0,6,0,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/></Style>
+<Style TargetType="CheckBox"><Setter Property="Margin" Value="0,6,0,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/><Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></Setter.Value></Setter></Style>
 <Style TargetType="DataGrid">
   <Setter Property="Background" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="Horizontal"/>
   <Setter Property="HorizontalGridLinesBrush" Value="#F6F7FA"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="RowHeight" Value="30"/>
@@ -410,12 +410,12 @@ $HoofdXaml = @'
           </Grid>
          </StackPanel>
         </Border>
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="12,8,12,10">
-         <Button x:Name="btnMail" Style="{StaticResource Knop}" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE715;"/><TextBlock Text="Mailen"/></StackPanel></Button>
-         <Button x:Name="btnProefBekijk" Style="{StaticResource Knop}" Content="Proefboekingen bekijken" IsEnabled="False"/>
-         <Button x:Name="btnLogOpen" Style="{StaticResource Knop}" Content="Volledige log" IsEnabled="False"/>
-         <Button x:Name="btnKopieer" Style="{StaticResource Knop}" IsEnabled="False" ToolTip="Resultaat en fouten kopiëren, om te plakken in een mail of ticket"><StackPanel Orientation="Horizontal"><TextBlock x:Name="icoKopieer" Style="{StaticResource Ico}" Text="&#xE8C8;"/><TextBlock x:Name="lblKopieer" Text="Kopiëren"/></StackPanel></Button>
-        </StackPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="12,8,12,4"><!-- WrapPanel: in het Frans passen de knoppen niet naast elkaar bij een smal venster -->
+         <Button x:Name="btnMail" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE715;"/><TextBlock Text="Mailen"/></StackPanel></Button>
+         <Button x:Name="btnProefBekijk" Style="{StaticResource Knop}" Margin="0,0,8,6" Content="Proefboekingen bekijken" IsEnabled="False"/>
+         <Button x:Name="btnLogOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" Content="Volledige log" IsEnabled="False"/>
+         <Button x:Name="btnKopieer" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" ToolTip="Resultaat en fouten kopiëren, om te plakken in een mail of ticket"><StackPanel Orientation="Horizontal"><TextBlock x:Name="icoKopieer" Style="{StaticResource Ico}" Text="&#xE8C8;"/><TextBlock x:Name="lblKopieer" Text="Kopiëren"/></StackPanel></Button>
+        </WrapPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
          <ItemsControl x:Name="lstFouten" Margin="12,10,12,0">
           <ItemsControl.ItemTemplate><DataTemplate>
@@ -506,11 +506,11 @@ $HoofdXaml = @'
             </DataGrid.Columns>
            </DataGrid>
           </Border>
-          <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-           <Button x:Name="btnAdmins" Style="{StaticResource Knop}" Content="Administraties ophalen uit Exact"/>
-           <Button x:Name="btnDealerPlus" Style="{StaticResource Knop}" Content="+ Dealer"/>
-           <Button x:Name="btnDealerMin" Style="{StaticResource Knop}" Content="Verwijderen"/>
-          </StackPanel>
+          <WrapPanel Margin="0,8,0,-6"><!-- WrapPanel: in het Frans passen de 3 knoppen niet naast elkaar bij een smal venster -->
+           <Button x:Name="btnAdmins" Style="{StaticResource Knop}" Content="Administraties ophalen uit Exact" Margin="0,0,8,6"/>
+           <Button x:Name="btnDealerPlus" Style="{StaticResource Knop}" Content="+ Dealer" Margin="0,0,8,6"/>
+           <Button x:Name="btnDealerMin" Style="{StaticResource Knop}" Content="Verwijderen" Margin="0,0,8,6"/>
+          </WrapPanel>
           <TextBlock x:Name="lblAdmins" Style="{StaticResource Uitleg}" Margin="0,8,0,0"/>
          </StackPanel>
         </Border>
@@ -1783,6 +1783,8 @@ if ($Tab) { $C.tabs.SelectedIndex = [int]$Tab }
 
 if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophalen / proef, PNG bewaren, sluiten
   $W.WindowStartupLocation = 'Manual'; $W.Left = -3000; $W.Top = 0; $W.ShowActivated = $false
+  if ($env:EOL_GUI_BREEDTE) { $W.Width = [int]$env:EOL_GUI_BREEDTE }   # bv. 1050 = MinWidth: lange (Franse) teksten moeten dan nog passen
+  if ($env:EOL_GUI_HOOGTE) { $W.Height = [int]$env:EOL_GUI_HOOGTE }     # bv. 2200: hele instellingenpagina zonder scrollen
   $W.Show(); $W.UpdateLayout()
   function Wait-Gui { $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while (($script:Proc -or $script:Timer.IsEnabled) -and $s.Elapsed.TotalSeconds -lt 180) }
   if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
