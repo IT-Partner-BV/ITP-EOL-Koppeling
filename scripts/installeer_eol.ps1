@@ -24,7 +24,11 @@ $bron = (Resolve-Path (Join-Path $Scripts '..')).Path
 try {
 # Al geïnstalleerd (snelkoppeling "Exact Online-koppeling*" op het bureaublad of in het Startmenu)? Dan daar bijwerken:
 # instellingen, klant.psd1, logs en archief blijven staan. Zo begint enkel een echt nieuwe installatie van nul.
-if (-not $Doel) {
+$RegSleutel = 'HKCU:\Software\IT Partner\Exact Online-koppeling'
+if (-not $Doel) {   # 1. installatiepad uit het register (gezet bij elke installatie), ook als de snelkoppelingen weg zijn
+  try { $r = (Get-ItemProperty $RegSleutel -ErrorAction Stop).InstallPad; if ($r -and (Test-Path (Join-Path $r 'scripts\eol_gui.ps1'))) { $Doel = $r } } catch {}
+}
+if (-not $Doel) {   # 2. via de snelkoppelingen (installaties van voor dit registerpad)
   $sh0 = New-Object -ComObject WScript.Shell
   foreach ($m in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'IT Partner'))) {
     foreach ($l in @(Get-ChildItem $m -Filter 'Exact Online-koppeling*.lnk' -ErrorAction SilentlyContinue)) {
@@ -297,6 +301,9 @@ function Install-Eol {
     else { $j = [array]::LastIndexOf([string[]]$regels, ($regels | Where-Object { $_.Trim() -eq '}' } | Select-Object -Last 1)); $regels = @($regels[0..($j - 1)]) + $r + @($regels[$j..($regels.Count - 1)]) }
   } else { $regels = @('# Instellingen van het programma "Exact Online-koppeling" (eol_gui.ps1).', '# Overschrijven klant.psd1. Liefst aanpassen via het programma.', '@{', $r, '}') }
   Set-Content -Path $instPad -Value $regels -Encoding UTF8
+
+  # installatiepad onthouden voor een latere installatie/update (per Windows-gebruiker)
+  try { if (-not (Test-Path $RegSleutel)) { New-Item $RegSleutel -Force | Out-Null }; Set-ItemProperty $RegSleutel -Name InstallPad -Value $Doel } catch {}
 
   Show-Stap (T 'Snelkoppelingen maken ...')
   $sh = New-Object -ComObject WScript.Shell
