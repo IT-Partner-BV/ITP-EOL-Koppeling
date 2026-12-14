@@ -10,23 +10,43 @@
   - Daarna kan het programma meteen gestart worden.
   Wachtwoorden en de Exact-aanmelding worden per Windows-gebruiker versleuteld bewaard: elke gebruiker die het
   programma gebruikt, stelt die eenmalig in (Instellingen), of gebruik altijd dezelfde Windows-gebruiker.
+  De installatie verschijnt ook in Windows (Instellingen > Apps) met versie en knop Verwijderen (HKCU, geen admin).
+.PARAMETER Verwijderen
+  Verwijdert de installatie in -Doel (gestart vanuit Instellingen > Apps): snelkoppelingen, programma, registratie;
+  optioneel ook instellingen/logboeken/archief en de bewaarde wachtwoorden/Exact-koppeling.
 .PARAMETER Schermafdruk
   Test: venster buiten beeld tonen, als PNG bewaren en sluiten (er wordt niets geïnstalleerd).
 #>
-param([string]$Doel, [string]$Taal, [string]$Schermafdruk)
+param([string]$Doel, [string]$Taal, [switch]$Verwijderen, [string]$Schermafdruk)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 $gevraagdeTaal = "$Taal".ToLower()   # -Taal = $script:Taal: eerst bewaren
 $Scripts = $PSScriptRoot
 $bron = (Resolve-Path (Join-Path $Scripts '..')).Path
+
+# Verwijderen: dit script staat zelf in de map die weg moet. Eerst naar een tijdelijke map kopiëren en van daaruit
+# opnieuw starten (met de tijdelijke map als werkmap), anders blijft de installatiemap in gebruik.
+if ($Verwijderen -and -not $Schermafdruk -and -not $env:EOL_VERWIJDER_KOPIE) {
+  if (-not $Doel) { $Doel = $bron }
+  $tmp = Join-Path $env:TEMP "eol-verwijderen-$PID"; New-Item -ItemType Directory -Force $tmp | Out-Null
+  foreach ($f in 'installeer_eol.ps1', 'eol_taal.ps1', 'eol_installatie.ps1', 'eol.ico', 'itpartner_logo.xaml', 'itpartner_logo.png', 'versie.txt') {
+    $p = Join-Path $Scripts $f; if (Test-Path $p) { Copy-Item $p $tmp }
+  }
+  $env:EOL_VERWIJDER_KOPIE = '1'
+  Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$tmp\installeer_eol.ps1`" -Verwijderen -Doel `"$($Doel.TrimEnd('\'))`"" -WorkingDirectory $tmp -WindowStyle Hidden
+  exit
+}
+if ($env:EOL_VERWIJDER_KOPIE) { Set-Location $Scripts }
 . (Join-Path $Scripts 'eol_taal.ps1')
+. (Join-Path $Scripts 'eol_installatie.ps1')
+$NieuweVersie = "$(Get-Content (Join-Path $Scripts 'versie.txt') -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+function Get-Versie([string]$map) { try { "$(Get-Content (Join-Path $map 'scripts\versie.txt') -TotalCount 1 -ErrorAction Stop)".Trim() } catch { '' } }
 
 try {
 # Al geïnstalleerd (snelkoppeling "Exact Online-koppeling*" op het bureaublad of in het Startmenu)? Dan daar bijwerken:
 # instellingen, klant.psd1, logs en archief blijven staan. Zo begint enkel een echt nieuwe installatie van nul.
-$RegSleutel = 'HKCU:\Software\IT Partner\Exact Online-koppeling'
 if (-not $Doel) {   # 1. installatiepad uit het register (gezet bij elke installatie), ook als de snelkoppelingen weg zijn
-  try { $r = (Get-ItemProperty $RegSleutel -ErrorAction Stop).InstallPad; if ($r -and (Test-Path (Join-Path $r 'scripts\eol_gui.ps1'))) { $Doel = $r } } catch {}
+  try { $r = (Get-ItemProperty $script:EolRegPad -ErrorAction Stop).InstallPad; if ($r -and (Test-Path (Join-Path $r 'scripts\eol_gui.ps1'))) { $Doel = $r } } catch {}
 }
 if (-not $Doel) {   # 2. via de snelkoppelingen (installaties van voor dit registerpad)
   $sh0 = New-Object -ComObject WScript.Shell
@@ -88,6 +108,10 @@ $xaml = @'
   <Style x:Key="Primair" TargetType="Button" BasedOn="{StaticResource Knop}">
    <Setter Property="Background" Value="#1F2D6C"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#1F2D6C"/><Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
+  <Style x:Key="Gevaar" TargetType="Button" BasedOn="{StaticResource Knop}">
+   <Setter Property="Background" Value="#B3261E"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#B3261E"/><Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style TargetType="CheckBox"><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#1B2137"/><Setter Property="Margin" Value="0,8,0,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
   <Style x:Key="Kaart" TargetType="Border">
    <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="12"/><Setter Property="BorderBrush" Value="#E2E5EE"/>
    <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="22,20"/>
@@ -139,6 +163,7 @@ $xaml = @'
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
     <Button x:Name="btnAnnuleer" Style="{StaticResource Knop}" IsCancel="True"/>
     <Button x:Name="btnInstalleer" Style="{StaticResource Primair}" IsDefault="True"/>
+    <Button x:Name="btnVerwijder" Style="{StaticResource Gevaar}" Visibility="Collapsed"/>
     <Button x:Name="btnStart" Style="{StaticResource Primair}" Visibility="Collapsed"/>
    </StackPanel>
   </Border>
@@ -173,6 +198,16 @@ $xaml = @'
      </StackPanel>
     </Border>
    </StackPanel>
+   <!-- verwijderen -->
+   <Border x:Name="pnlVerwijder" Style="{StaticResource Kaart}" Visibility="Collapsed">
+    <StackPanel>
+     <TextBlock x:Name="lblVerwTitel" Style="{StaticResource KaartTitel}"/>
+     <TextBlock x:Name="lblVerwUitleg" Style="{StaticResource Uitleg}" FontSize="13" Margin="0,2,0,6"/>
+     <CheckBox x:Name="chkBewaar" IsChecked="True"><TextBlock x:Name="lblBewaar" TextWrapping="Wrap"/></CheckBox>
+     <CheckBox x:Name="chkKluis"><TextBlock x:Name="lblKluis" TextWrapping="Wrap"/></CheckBox>
+     <TextBlock x:Name="lblVerwFout" FontSize="12" Foreground="#B3261E" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+    </StackPanel>
+   </Border>
    <!-- bezig -->
    <Border x:Name="pnlBezig" Style="{StaticResource Kaart}" Visibility="Collapsed">
     <StackPanel>
@@ -239,8 +274,23 @@ function Update-Doel {
 }
 
 function Set-Teksten {   # alle teksten in de gekozen taal (meteen bij het aanklikken van een taal)
-  $W.Title = "$(T 'Exact Online-koppeling') - $(T 'Installatie')"
-  $C.lblSub.Text = $(if ($bestaand) { T 'Bijwerken' } else { T 'Installatie' }) + $(if ($cfg.Klant) { "  ·  $($cfg.Klant)" })
+  # kop: wat er gebeurt + versie (bij bijwerken: oude -> nieuwe versie)
+  $oudeVersie = if ($bestaand -or $Verwijderen) { Get-Versie $Doel } else { '' }
+  if ($Verwijderen) {
+    $W.Title = "$(T 'Exact Online-koppeling') - $(T 'Verwijderen')"
+    $C.lblSub.Text = (T 'Verwijderen') + $(if ($oudeVersie) { "  ·  $(T 'versie {0}' $oudeVersie)" })
+  } else {
+    $W.Title = "$(T 'Exact Online-koppeling') - $(T 'Installatie')"
+    $C.lblSub.Text = $(if ($bestaand) {
+        (T 'Bijwerken') + $(if ($oudeVersie -and $oudeVersie -ne $NieuweVersie) { "  ·  $oudeVersie  →  $NieuweVersie" } elseif ($NieuweVersie) { "  ·  $(T 'versie {0}' $NieuweVersie)" })
+      } else { (T 'Installatie') + $(if ($NieuweVersie) { "  ·  $(T 'versie {0}' $NieuweVersie)" }) })
+  }
+  if ($cfg.Klant) { $C.lblSub.Text += "  ·  $($cfg.Klant)" }
+  $C.lblVerwTitel.Text = T 'Exact Online-koppeling verwijderen'
+  $C.lblVerwUitleg.Text = T 'Het programma wordt verwijderd uit {0}, samen met de snelkoppelingen en de vermelding in Windows.' $Doel
+  $C.lblBewaar.Text = T 'Instellingen, logboeken en archief bewaren (handig bij een latere herinstallatie)'
+  $C.lblKluis.Text = T 'Ook de bewaarde wachtwoorden en de Exact-koppeling van deze Windows-gebruiker wissen'
+  $C.btnVerwijder.Content = T 'Verwijderen'
   $C.lblTaalTitel.Text = T 'Taal van het programma'
   $C.lblTaalUitleg.Text = T 'Later te wijzigen in het programma (Instellingen > 7. Taal). De logboeken blijven in het Nederlands.'
   $C.lblDoelTitel.Text = T 'Installeren in'
@@ -255,6 +305,13 @@ function Set-Teksten {   # alle teksten in de gekozen taal (meteen bij het aankl
   $C.lblKlaarTekst.Text = T "Het programma staat in {0}. Je vindt het terug via de snelkoppeling '{1}' op het bureaublad en in het Startmenu." $Doel $naam
   $C.lblFoutTitel.Text = T 'Installatie mislukt'
   $C.lblFoutUitleg.Text = T 'Er is niets gestart. Stuur deze melding door naar IT Partner.'
+  if ($Verwijderen) {
+    $C.lblBezigTitel.Text = T 'Bezig met verwijderen ...'
+    $C.lblKlaarTitel.Text = T 'Verwijderd'
+    $C.lblKlaarTekst.Text = $(if ($C.chkBewaar.IsChecked) { T 'Het programma is verwijderd. De instellingen, logboeken en het archief staan nog in {0}.' $Doel } else { T 'Het programma is verwijderd.' })
+    $C.lblFoutTitel.Text = T 'Verwijderen mislukt'
+    $C.lblFoutUitleg.Text = T 'Stuur deze melding door naar IT Partner.'
+  }
 }
 $rb = @{ nl = $C.rbNl; fr = $C.rbFr; en = $C.rbEn }
 $rb[$script:Taal].IsChecked = $true
@@ -302,8 +359,8 @@ function Install-Eol {
   } else { $regels = @('# Instellingen van het programma "Exact Online-koppeling" (eol_gui.ps1).', '# Overschrijven klant.psd1. Liefst aanpassen via het programma.', '@{', $r, '}') }
   Set-Content -Path $instPad -Value $regels -Encoding UTF8
 
-  # installatiepad onthouden voor een latere installatie/update (per Windows-gebruiker)
-  try { if (-not (Test-Path $RegSleutel)) { New-Item $RegSleutel -Force | Out-Null }; Set-ItemProperty $RegSleutel -Name InstallPad -Value $Doel } catch {}
+  # installatiepad onthouden + vermelding in Instellingen > Apps (per Windows-gebruiker, geen admin)
+  try { Register-EolInstallatie $Doel $naam } catch {}
 
   Show-Stap (T 'Snelkoppelingen maken ...')
   $sh = New-Object -ComObject WScript.Shell
@@ -348,6 +405,60 @@ $C.btnStart.Add_Click({
   $W.Close()
 })
 
+# ================================================================= verwijderen
+function Uninstall-Eol([bool]$bewaar, [bool]$kluis) {
+  Show-Stap (T 'Snelkoppelingen verwijderen ...')
+  $sh = New-Object -ComObject WScript.Shell
+  $guiPad = Join-Path $Doel 'scripts\eol_gui.ps1'
+  $startMap = Join-Path ([Environment]::GetFolderPath('Programs')) 'IT Partner'
+  foreach ($m in @([Environment]::GetFolderPath('Desktop'), $startMap)) {
+    foreach ($l in @(Get-ChildItem $m -Filter 'Exact Online-koppeling*.lnk' -ErrorAction SilentlyContinue)) {
+      if ($sh.CreateShortcut($l.FullName).Arguments -like "*`"$guiPad`"*") { Remove-Item -LiteralPath $l.FullName -Force }
+    }
+  }
+  if ((Test-Path $startMap) -and -not @(Get-ChildItem $startMap -Force).Count) { Remove-Item $startMap -Force }
+
+  if ($kluis) {   # wachtwoorden en Exact-koppeling (DPAPI, per Windows-gebruiker); bestandsnamen zoals in eol_gui.ps1
+    $c = if (Test-Path (Join-Path $Doel 'klant.psd1')) { Import-PowerShellDataFile (Join-Path $Doel 'klant.psd1') } else { @{ Prefix = 'eol' } }
+    $ip = Join-Path $Doel 'eol_instellingen.psd1'; if (Test-Path $ip) { $o = Import-PowerShellDataFile $ip; foreach ($k in @($o.Keys)) { $c[$k] = $o[$k] } }
+    foreach ($f in "$($c.Prefix)-eol.xml", "$($c.Prefix)-share.xml") { $p = Join-Path $env:APPDATA "DmsAgent\$f"; if (Test-Path $p) { Remove-Item -LiteralPath $p -Force } }
+  }
+
+  Show-Stap (T 'Bestanden verwijderen ...')
+  if ($bewaar) {   # enkel het programma; instellingen, logs, archief en werk blijven staan
+    foreach ($x in 'scripts', 'backup', 'Installeer.cmd') { $p = Join-Path $Doel $x; if (Test-Path $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+  } elseif (Test-Path $Doel) { Remove-Item -LiteralPath $Doel -Recurse -Force }
+  Unregister-EolInstallatie $Doel
+}
+
+if ($Verwijderen) {
+  $C.pnlKeuze.Visibility = 'Collapsed'; $C.pnlVerwijder.Visibility = 'Visible'
+  $C.btnInstalleer.Visibility = 'Collapsed'; $C.btnVerwijder.Visibility = 'Visible'; $C.btnInstalleer.IsDefault = $false
+  if (-not (Test-Path (Join-Path $Doel 'scripts'))) {   # al weg (bv. map manueel verwijderd): enkel de vermelding opruimen
+    $C.chkBewaar.Visibility = 'Collapsed'; $C.chkKluis.Visibility = 'Collapsed'
+  }
+  $C.chkBewaar.Add_Click({ Set-Teksten })
+  $C.btnVerwijder.Add_Click({
+    # programma nog open (of een verwerking bezig)? Dan kunnen de bestanden niet weg.
+    $bezig = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like "*$(Join-Path $Doel 'scripts')\eol_*" -and $_.CommandLine -notmatch 'installeer_eol' })
+    if ($bezig.Count) { $C.lblVerwFout.Text = T 'Sluit eerst het programma Exact Online-koppeling en probeer dan opnieuw.'; $C.lblVerwFout.Visibility = 'Visible'; return }
+    $bewaar = [bool]$C.chkBewaar.IsChecked; $kluis = [bool]$C.chkKluis.IsChecked
+    Set-Teksten
+    $C.pnlVerwijder.Visibility = 'Collapsed'; $C.pnlBezig.Visibility = 'Visible'
+    $C.btnVerwijder.Visibility = 'Collapsed'; $C.btnAnnuleer.IsEnabled = $false
+    try {
+      Uninstall-Eol $bewaar $kluis
+      $C.pnlBezig.Visibility = 'Collapsed'; $C.pnlKlaar.Visibility = 'Visible'
+    } catch {
+      $C.pnlBezig.Visibility = 'Collapsed'; $C.pnlFout.Visibility = 'Visible'; $C.txtFout.Text = $_.Exception.Message
+    }
+    $C.btnAnnuleer.Content = T 'Sluiten'; $C.btnAnnuleer.IsEnabled = $true; [void]$C.btnAnnuleer.Focus()
+  })
+  # tijdelijke kopie van dit script opruimen na het sluiten
+  if ($env:EOL_VERWIJDER_KOPIE -and (Split-Path $Scripts -Leaf) -like 'eol-verwijderen-*') { $W.Add_Closed({ Start-Process cmd.exe -ArgumentList "/c ping -n 3 127.0.0.1 >nul & rd /s /q `"$Scripts`"" -WorkingDirectory $env:TEMP -WindowStyle Hidden }) }
+}
+
 if ($Schermafdruk) {   # testmodus: venster buiten beeld, PNG bewaren (optioneel de eindtoestand: $env:EOL_INST_TEST = klaar|fout)
   $W.WindowStartupLocation = 'Manual'; $W.Left = -3000; $W.Top = 0; $W.ShowActivated = $false
   switch ($env:EOL_INST_TEST) {
@@ -357,6 +468,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, PNG bewaren (optioneel
   }
   $W.Show(); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle')
   if ($env:EOL_INST_TEST -eq 'padfout') { $C.txtDoel.Text = 'C:\Windows\EOL-test'; $C.btnInstalleer.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle') }
+  if ($env:EOL_INST_TEST -like 'verwijder*') { if ($env:EOL_INST_TEST -eq 'verwijderalles') { $C.chkBewaar.IsChecked = $false }; $C.btnVerwijder.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle') }
   if ($env:EOL_INST_TEST -eq 'installeer') { $C.btnInstalleer.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))); $W.UpdateLayout(); $W.Dispatcher.Invoke([action] {}, 'ContextIdle') }
   $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$W.ActualWidth), ([int]$W.ActualHeight), 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
   $rtb.Render($W.Content)

@@ -66,8 +66,11 @@ function Get-Cfg {
   $c
 }
 $script:Cfg = Get-Cfg
-# installatiepad onthouden (per Windows-gebruiker, HKCU: geen admin nodig): Installeer.cmd vindt de installatie dan terug, ook zonder snelkoppelingen
-if (-not $Schermafdruk) { try { $rk = 'HKCU:\Software\IT Partner\Exact Online-koppeling'; if (-not (Test-Path $rk)) { New-Item $rk -Force | Out-Null }; Set-ItemProperty $rk -Name InstallPad -Value $Root } catch {} }
+# Installatie registreren (per Windows-gebruiker, HKCU: geen admin nodig): pad voor Installeer.cmd en vermelding in
+# Instellingen > Apps met de huidige versie (ook na een update vanuit het programma). Niet vanuit een git-repo (ontwikkeling).
+if (-not $Schermafdruk -and -not (Test-Path (Join-Path $Root '.git'))) {
+  try { . (Join-Path $Scripts 'eol_installatie.ps1'); Register-EolInstallatie $Root ('Exact Online-koppeling' + $(if ($script:Cfg.Klant) { " $($script:Cfg.Klant)" })) } catch {}
+}
 . (Join-Path $Scripts 'eol_taal.ps1')
 $script:Taal = Get-EolTaal $script:Cfg
 $Klant =if ($script:Cfg.Klant) { $script:Cfg.Klant } else { 'Dealer' }
