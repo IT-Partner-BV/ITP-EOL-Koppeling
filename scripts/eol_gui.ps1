@@ -346,6 +346,7 @@ $HoofdXaml = @'
       <Button x:Name="btnAlles" Style="{StaticResource Knop}" Content="Alles aanvinken"/>
       <Button x:Name="btnNiets" Style="{StaticResource Knop}" Content="Niets"/>
       <Button x:Name="btnBekijk" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
+      <Button x:Name="btnBewerk" Style="{StaticResource Knop}" Visibility="Collapsed" ToolTip="Velden in het bestand aanpassen voor het naar Exact gaat"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE70F;"/><TextBlock Text="Bestand bewerken"/></StackPanel></Button>
       <Button x:Name="btnUpload" DockPanel.Dock="Right" Style="{StaticResource Primair}" Margin="0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE898;"/><TextBlock Text="Naar Exact sturen"/></StackPanel></Button>
       <Button x:Name="btnProef" DockPanel.Dock="Right" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9D9;"/><TextBlock Text="Proef (niets wijzigen)"/></StackPanel></Button>
       <Button x:Name="btnStop" DockPanel.Dock="Right" Style="{StaticResource Stop}" Visibility="Collapsed"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE71A;"/><TextBlock Text="Stoppen"/></StackPanel></Button>
@@ -538,6 +539,13 @@ $HoofdXaml = @'
           <TextBlock Style="{StaticResource KaartTitel}" Text="7. Taal"/>
           <TextBlock Style="{StaticResource Uitleg}" Text="Taal van het programma, de uitleg bij fouten en de mails. Het programma start opnieuw in de gekozen taal. De logboeken blijven in het Nederlands."/>
           <ComboBox x:Name="cmbTaal" Width="220" HorizontalAlignment="Left"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Kaart}">
+         <StackPanel>
+          <TextBlock Style="{StaticResource KaartTitel}" Text="8. Bestanden bewerken"/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Laat de boekhouding fouten in een ACC- of MUT-bestand rechtstreeks aanpassen voor het naar Exact gaat (knop 'Bestand bewerken' op het tabblad Verwerken). Het originele bestand blijft bewaard in archief\bewerkt en elke wijziging komt met naam en tijdstip in logs\bewerkingen.log. Boekingen die na de aanpassing niet meer kloppen, worden niet bewaard."/>
+          <CheckBox x:Name="chkBewerken" Content="Bestanden bewerken toelaten"/>
          </StackPanel>
         </Border>
        </StackPanel>
@@ -823,6 +831,8 @@ function Show-Instellingen {
   $C.chkMailFout.IsChecked = [bool]$cfg.GuiMailFout
   $C.chkMailOk.IsChecked = [bool]$cfg.GuiMailOk
   $C.chkMailToon.IsChecked = if ($null -eq $cfg.GuiMailToon) { $true } else { [bool]$cfg.GuiMailToon }
+  $C.chkBewerken.IsChecked = [bool]$cfg.GuiBewerken
+  $C.btnBewerk.Visibility = if ($cfg.GuiBewerken) { 'Visible' } else { 'Collapsed' }   # enkel zichtbaar als het bewaard aanstaat
   $C.txtMailAan.Text = "$($cfg.GuiMailAan)"
   $C.txtMailCc.Text = if ($null -ne $cfg.GuiMailCc) { "$($cfg.GuiMailCc)" } else { 'support@itpartner.be' }
   $paren = @(Get-DealerParen)
@@ -886,6 +896,8 @@ function Save-Instellingen([switch]$Stil) {
   else { $d = @{}; foreach ($p in $paren) { $d["$($p.Dealer)".Trim()] = [int]"$($p.Administratie)".Trim() }; $h.EolDealers = $d; $h.EolDealer = ''; $h.EolDivisie = 0 }
   $h.GuiMailFout = [bool]$C.chkMailFout.IsChecked; $h.GuiMailOk = [bool]$C.chkMailOk.IsChecked; $h.GuiMailToon = [bool]$C.chkMailToon.IsChecked
   $h.GuiMailAan = $C.txtMailAan.Text.Trim(); $h.GuiMailCc = $C.txtMailCc.Text.Trim()
+  $h.GuiBewerken = [bool]$C.chkBewerken.IsChecked
+  $C.btnBewerk.Visibility = if ($h.GuiBewerken) { 'Visible' } else { 'Collapsed' }
   if (-not $h.ContainsKey('GuiAdminNamen')) { $h.GuiAdminNamen = @{} }
   Save-InstellingenBestand $h
   # geheimen (enkel als er iets ingevuld is)
@@ -1006,7 +1018,7 @@ function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [swit
   $script:Timer.Start()
 }
 function Set-Bezig([bool]$b, [string]$wat) {
-  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar') { $C[$n].IsEnabled = -not $b }
+  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnBewerk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar') { $C[$n].IsEnabled = -not $b }
   $C.btnStop.Visibility = if ($b) { 'Visible' } else { 'Collapsed' }
   $W.Cursor = if ($b) { [Windows.Input.Cursors]::AppStarting } else { $null }
   Set-Voet $(if ($b) { T 'Bezig: {0} ...' $wat } else { T 'Klaar.' })
@@ -1258,6 +1270,206 @@ function Show-ProefBoekingen {
   } -Tekst
 }
 
+# ================================================================= bestand bewerken (enkel als het in de instellingen aanstaat)
+# Leest de aanpasbare velden via eol_koppeling.ps1 -Bewerk, toont ze in aanpasbare tabellen en stuurt enkel de gewijzigde
+# velden (met de oude waarde) terug via -Wijzigingen. De koppeling controleert, bewaart het origineel en logt elke wijziging.
+$BewerkXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1280" Height="780" Background="#F6F7FA" FontFamily="Segoe UI" WindowStartupLocation="CenterOwner" UseLayoutRounding="True">
+ <Window.Resources><!--STIJL--></Window.Resources>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="20,12">
+   <StackPanel><TextBlock x:Name="t1" Foreground="White" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="t2" Foreground="#C9CFE6" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+  </Border>
+  <Border DockPanel.Dock="Top" Height="3" Background="#DCB53F"/>
+  <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E2E5EE" BorderThickness="0,1,0,0" Padding="16,10">
+   <DockPanel>
+    <Button x:Name="bBewaar" DockPanel.Dock="Right" Style="{StaticResource Primair}" Margin="8,0,0,0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="Wijzigingen bewaren"/></StackPanel></Button>
+    <Button x:Name="bSluit" DockPanel.Dock="Right" Style="{StaticResource Knop}" Content="Sluiten" Margin="0"/>
+    <TextBlock x:Name="tWijz" VerticalAlignment="Center" Foreground="#5C6379" FontSize="13"/>
+   </DockPanel>
+  </Border>
+  <Grid Margin="16">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition x:Name="rTussen" Height="10"/><RowDefinition x:Name="rOnder" Height="*"/></Grid.RowDefinitions>
+   <Border Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,10">
+    <TextBlock x:Name="tInfo" TextWrapping="Wrap" Foreground="#6B4E00"/>
+   </Border>
+   <Border Grid.Row="1" Style="{StaticResource Kaart}" Padding="0" Margin="0"><DataGrid x:Name="g1" AutoGenerateColumns="True" IsReadOnly="False" SelectionMode="Single" CanUserAddRows="False" CanUserDeleteRows="False"/></Border>
+   <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
+   <Border Grid.Row="3" x:Name="onder" Style="{StaticResource Kaart}" Padding="0" Margin="0"><DataGrid x:Name="g2" AutoGenerateColumns="True" IsReadOnly="False" SelectionMode="Single" CanUserAddRows="False" CanUserDeleteRows="False"/></Border>
+  </Grid>
+ </DockPanel>
+</Window>
+'@
+$script:BewerkBedrag = 'Bedrag', 'BtwBasis', 'BtwBedrag'
+$script:BewerkVast = 'nrI', 'nrT', 'nrL', 'Code', 'Boekstuk', 'Soort', 'Lijn', 'Controle'   # niet aanpasbaar
+$script:BewerkVerborgen = 'nrI', 'nrT', 'nrL'
+$script:BewerkKoppen = @{ KdOmschrijving = 'Omschrijving kostendrager'; BtwBasis = 'Btw-basis'; BtwBedrag = 'Btw-bedrag' }
+# bedragen: in het bestand 81.65, op het scherm 81,65 (nl/fr); wat de gebruiker typt -> 81.65 of $null (ongeldig)
+function Format-BewerkBedrag([string]$s) { if (-not "$s".Trim()) { '' } elseif ($script:Taal -eq 'en') { $s } else { $s.Replace('.', ',') } }
+function ConvertFrom-BewerkBedrag([string]$s) {
+  $s = "$s".Trim() -replace '[\s €]', ''
+  if (-not $s) { return '' }
+  $p = $s.LastIndexOfAny([char[]]',.')
+  if ($p -ge 0) { $s = ($s.Substring(0, $p) -replace '[.,]', '') + '.' + $s.Substring($p + 1) }
+  $d = [decimal]0
+  if (-not [decimal]::TryParse($s, [Globalization.NumberStyles]::AllowLeadingSign -bor [Globalization.NumberStyles]::AllowDecimalPoint, [Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $null }
+  if ($d -ne [math]::Round($d, 2)) { return $null }   # meer dan 2 decimalen: wellicht een duizendtal-punt, liever weigeren
+  $d.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+}
+function New-BewerkTabel([string[]]$kolommen, $rijen) {
+  $dt = New-Object Data.DataTable
+  foreach ($k in $kolommen) { [void]$dt.Columns.Add($k) }
+  foreach ($x in @($rijen)) {
+    $row = $dt.NewRow()
+    foreach ($k in $kolommen) { $v = $x.$k; $row[$k] = if ($null -eq $v) { '' } elseif ($script:BewerkBedrag -contains $k) { Format-BewerkBedrag "$v" } else { "$v" } }
+    $dt.Rows.Add($row)
+  }
+  $dt.AcceptChanges(); , $dt
+}
+function Get-BewerkWijzigingen {
+  $b = $script:Bew; $lijst = New-Object Collections.ArrayList; $fouten = @()
+  foreach ($set in $b.Sets) {
+    foreach ($row in $set.Tabel.Rows) {
+      if ($row.RowState -ne 'Modified') { continue }
+      foreach ($col in $set.Tabel.Columns) {
+        $k = $col.ColumnName; if ($script:BewerkVast -contains $k) { continue }
+        $oud = "$($row[$k, [Data.DataRowVersion]::Original])"; $nieuw = "$($row[$k])".Trim()
+        if ($oud.Trim() -ceq $nieuw) { continue }
+        $tI = if ($set.Soort -eq 'Regel') { [int]$row['nrT'] } else { [int]$row['nrI'] }
+        $lI = if ($set.Soort -eq 'Regel') { [int]$row['nrL'] } else { -1 }
+        $wie = switch ($set.Soort) { 'ACC' { T 'Klant {0}' $row['Code'] } 'Kop' { T 'Boekstuk {0}' $row['Boekstuk'] } default { T 'Boekstuk {0}, lijn {1}' $b.Boekstuk["$tI"] $row['Lijn'] } }
+        $toonOud = $oud; $toonNieuw = $nieuw
+        if ($script:BewerkBedrag -contains $k) {
+          $nn = ConvertFrom-BewerkBedrag $nieuw
+          if ($null -eq $nn) { $fouten += "$wie, $(T $k): '$nieuw'"; continue }
+          $oud = ConvertFrom-BewerkBedrag $oud
+          if ($oud -eq $nn) { continue }
+          $nieuw = $nn; $toonNieuw = Format-BewerkBedrag $nn
+        }
+        [void]$lijst.Add([pscustomobject]@{ T = $tI; L = $lI; Veld = $k; Oud = $oud; Nieuw = $nieuw; Tekst = "$wie · $(T $k): '$toonOud' → '$toonNieuw'" })
+      }
+    }
+  }
+  [pscustomobject]@{ Lijst = @($lijst); Fouten = @($fouten) }
+}
+function Update-BewerkTeller {
+  $w = Get-BewerkWijzigingen; $n = $w.Lijst.Count + $w.Fouten.Count
+  $script:Bew.Venster.FindName('tWijz').Text = if ($n) { T '{0} wijziging(en), nog niet bewaard' $n } else { T 'Nog geen wijzigingen. Dubbelklik op een veld (of F2) om het aan te passen.' }
+}
+function Show-Bewerk {
+  $r = $C.dgBestanden.SelectedItem
+  if (-not $r) { $r = @($script:Rijen | Where-Object { $_.Kies }) | Select-Object -First 1 }
+  if (-not $r) { Show-Melding 'Selecteer eerst een bestand in de lijst.'; return }
+  $script:BewerkRij = $r
+  Start-Eol "-Lijst -Toon $(Quote $r.Bestand) -Bewerk" {
+    param($json, $code, $err)
+    $j = $json | Select-Object -Last 1
+    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { $j.Fout } else { $err })" 'Bestand bewerken' 'Warning'; return }
+    Open-Bewerker $j $script:BewerkRij
+  } (T '{0} openen om te bewerken' $r.Bestand)
+}
+function Open-Bewerker($j, $r) {
+  $d = New-Venster $BewerkXaml; $d.Owner = $W; $d.Title = $r.Bestand
+  $g1 = $d.FindName('g1'); $g2 = $d.FindName('g2')
+  $d.FindName('t1').Text = T 'Bewerken: {0}' $r.Bestand
+  $d.FindName('tInfo').Text = T 'Je past het bestand op de GDS-share aan voor het naar Exact gaat. Het origineel blijft bewaard in archief\bewerkt en elke wijziging komt met je naam in logs\bewerkingen.log. Grijze kolommen kan je niet aanpassen.'
+  $script:Bew = @{ Venster = $d; Bestand = $r.Bestand; Bewaard = $false; Sets = @(); Boekstuk = @{} }
+  $opKolom = {
+    param($s, $e)
+    $n = "$($e.PropertyName)"
+    if ($script:BewerkVerborgen -contains $n) { $e.Cancel = $true; return }
+    $e.Column.Header = T $(if ($script:BewerkKoppen[$n]) { $script:BewerkKoppen[$n] } else { $n })
+    if ($script:BewerkVast -contains $n) {
+      $e.Column.IsReadOnly = $true
+      $st = New-Object Windows.Style ([Windows.Controls.DataGridCell]); $basis = $s.TryFindResource([Windows.Controls.DataGridCell]); if ($basis) { $st.BasedOn = $basis }; $st.Setters.Add((New-Object Windows.Setter ([Windows.Controls.Control]::ForegroundProperty), (Get-Kwast '#8188A0')))
+      $e.Column.CellStyle = $st
+    }
+  }
+  $g1.Add_AutoGeneratingColumn($opKolom); $g2.Add_AutoGeneratingColumn($opKolom)
+  if ($j.Soort -eq 'ACC') {
+    $t = New-BewerkTabel (@('nrI', 'Code') + @($j.Velden)) @($j.Klanten | Select-Object @{ n = 'nrI'; e = { $_.I } }, *)
+    $script:Bew.Sets = @(@{ Tabel = $t; Soort = 'ACC' })
+    $d.FindName('t2').Text = T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en)' $r.Dealer $r.Administratie $t.Rows.Count
+    $g1.ItemsSource = $t.DefaultView
+    $d.FindName('rOnder').Height = '0'; $d.FindName('rTussen').Height = '0'; $d.FindName('onder').Visibility = 'Collapsed'
+  } else {
+    foreach ($b in @($j.Boekingen)) { $script:Bew.Boekstuk["$($b.I)"] = $b.Boekstuk }
+    $kop = New-BewerkTabel (@('nrI', 'Boekstuk', 'Soort') + @($j.VeldenKop) + @('Controle')) @($j.Boekingen | Select-Object @{ n = 'nrI'; e = { $_.I } }, Boekstuk,
+      @{ n = 'Soort'; e = { if ("$($_.Type)" -in '20', '21') { T 'Verkoop' } else { T 'Memoriaal' } } }, Datum, Dagboek, @{ n = 'Controle'; e = { if ($_.Controle) { "$(T 'LET OP:') $($_.Controle)" } else { 'OK' } } })
+    $reg = New-BewerkTabel (@('nrT', 'nrL', 'Lijn') + @($j.VeldenRegel)) @(foreach ($b in @($j.Boekingen)) { foreach ($x in @($b.Regels)) { $x | Select-Object @{ n = 'nrT'; e = { $b.I } }, @{ n = 'nrL'; e = { $_.L } }, * } })
+    $script:Bew.Sets = @(@{ Tabel = $kop; Soort = 'Kop' }, @{ Tabel = $reg; Soort = 'Regel' })
+    $fout = @($j.Boekingen | Where-Object { $_.Controle }).Count
+    $d.FindName('t2').Text = (T 'Boekingen (MUT) - dealer {0}, administratie {1} - {2} boeking(en)' $r.Dealer $r.Administratie @($j.Boekingen).Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Klik op een boeking voor de regels.')
+    $g1.ItemsSource = $kop.DefaultView
+    $script:Bew.Regels = $reg.DefaultView; $script:Bew.Regels.RowFilter = 'nrT = ''-1'''; $g2.ItemsSource = $script:Bew.Regels
+    $g1.Add_SelectionChanged({ $rv = $this.SelectedItem; if ($rv -is [Data.DataRowView]) { $script:Bew.Regels.RowFilter = "nrT = '$($rv['nrI'])'" } })
+    if ($kop.Rows.Count) { $g1.SelectedIndex = 0 }
+  }
+  foreach ($s in $script:Bew.Sets) { $s.Tabel.add_RowChanged({ Update-BewerkTeller }) }
+  Update-BewerkTeller
+  $d.FindName('bSluit').Add_Click({ $script:Bew.Venster.Close() })
+  $d.FindName('bBewaar').Add_Click({ Invoke-Veilig { Save-Bewerk } })
+  $d.Add_Closing({
+    param($s, $e)
+    if ($script:Bew.Bewaard -or $script:Bew.Test) { return }
+    $g = $s.FindName('g1'); [void]$g.CommitEdit('Row', $true); $g = $s.FindName('g2'); [void]$g.CommitEdit('Row', $true)
+    $w = Get-BewerkWijzigingen
+    if (($w.Lijst.Count + $w.Fouten.Count) -and -not (Show-Dialoog -Titel 'Bestand bewerken' -Kop 'Sluiten zonder te bewaren?' -Tekst (T 'Er zijn {0} wijziging(en) die nog niet bewaard zijn. Die gaan verloren.' ($w.Lijst.Count + $w.Fouten.Count)) -Soort Warning -Ja 'Sluiten zonder bewaren' -Nee 'Terug' -GeenStandaard)) { $e.Cancel = $true }
+  })
+  if ($Schermafdruk) { Save-BewerkTest $d; return }
+  [void]$d.ShowDialog()
+  if ($script:Bew.Bewaard) { Get-Bestanden }
+}
+function Save-Bewerk {
+  $d = $script:Bew.Venster
+  foreach ($n in 'g1', 'g2') { [void]$d.FindName($n).CommitEdit('Row', $true) }
+  $w = Get-BewerkWijzigingen
+  if ($w.Fouten.Count) { Show-Melding "$(T 'Niet alle bedragen zijn geldig (gebruik bv. 1234,56).')`n`n$($w.Fouten -join "`n")" 'Bestand bewerken' 'Warning'; return }
+  if (-not $w.Lijst.Count) { Show-Melding 'Er is niets gewijzigd.' 'Bestand bewerken'; return }
+  $tekst = (@($w.Lijst | Select-Object -First 12 | ForEach-Object Tekst) -join "`n") + $(if ($w.Lijst.Count -gt 12) { "`n" + (T '... en nog {0}' ($w.Lijst.Count - 12)) })
+  if (-not (Show-Dialoog -Titel 'Bestand bewerken' -Kop (T '{0} wijziging(en) bewaren?' $w.Lijst.Count) -Tekst $tekst -Soort Question -Ja 'Bewaren' -Nee 'Annuleren' `
+      -Voetnoot 'Het origineel blijft bewaard in archief\bewerkt; de wijzigingen komen met je naam in logs\bewerkingen.log.')) { return }
+  $tmp = Join-Path $env:TEMP "eol_bewerk_$PID.json"; $uit = Join-Path $env:TEMP "eol_bewerk_$PID.out"
+  [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject @($w.Lijst | Select-Object T, L, Veld, Oud, Nieuw) -Depth 3), (New-Object Text.UTF8Encoding $false))
+  $d.Cursor = [Windows.Input.Cursors]::Wait
+  try {
+    $a = "-NoProfile -ExecutionPolicy Bypass -File `"$Koppeling`" -Lijst -Toon $(Quote $script:Bew.Bestand) -Wijzigingen `"$tmp`""
+    $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -WorkingDirectory $Scripts -WindowStyle Hidden -RedirectStandardOutput $uit -RedirectStandardError "$uit.err" -PassThru
+    while (-not $p.HasExited) { $d.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background); Start-Sleep -Milliseconds 80 }
+    $p.WaitForExit()
+    # de doorgestuurde uitvoer kan nog even open staan: lezen met ReadWrite-delen, enkele pogingen
+    $tekst = ''
+    for ($i = 0; $i -lt 20; $i++) {
+      try { $fs = New-Object IO.FileStream($uit, 'Open', 'Read', 'ReadWrite'); try { $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8); $tekst = $sr.ReadToEnd() } finally { $fs.Close() } }
+      catch { $tekst = '' }
+      if ($tekst -match '##JSON##') { break }; Start-Sleep -Milliseconds 150
+    }
+    $regels = @($tekst -split "`r?`n")
+    $j = $regels | Where-Object { $_ -like '##JSON##*' } | Select-Object -Last 1 | ForEach-Object { $_.Substring(8) | ConvertFrom-Json }
+  } finally { $d.Cursor = $null; Remove-Item $tmp, "$uit.err" -Force -ErrorAction SilentlyContinue }
+  Add-Log "---- $((Get-Date).ToString('HH:mm:ss'))  $(T 'Bestand bewerken'): $($script:Bew.Bestand)`r`n$((@($regels | Where-Object { $_ -notlike '##JSON##*' }) -join "`r`n"))`r`n"
+  Remove-Item $uit -Force -ErrorAction SilentlyContinue
+  if (-not $j) { Show-Melding "$(T 'Bewaren mislukt.')`n`n$(T 'Geen antwoord van de koppeling.')" 'Bestand bewerken' 'Error'; return }
+  if ($j.Fout) { Show-Melding "$(T 'Bewaren mislukt: er is niets gewijzigd.')`n`n$($j.Fout)" 'Bestand bewerken' 'Error'; return }
+  if (-not $j.Ok) { Show-Melding "$(T 'Niet bewaard: deze boeking(en) kloppen dan niet meer.')`n`n$(@($j.Problemen) -join "`n")`n`n$(T 'Pas ook de andere regels aan zodat de boeking weer in evenwicht is, en bewaar opnieuw.')" 'Bestand bewerken' 'Warning'; return }
+  $script:Bew.Bewaard = $true
+  Set-Voet (T '{0}: {1} wijziging(en) bewaard.' $script:Bew.Bestand $j.Aantal)
+  $d.Close()
+}
+function Save-BewerkTest($d) {   # testmodus: een veld aanpassen, venster als PNG, eventueel bewaren (EOL_GUI_TEST=bewerkbewaar)
+  $script:Bew.Test = $true
+  $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.ShowActivated = $false; $d.Show(); $d.UpdateLayout()
+  $set = $script:Bew.Sets[-1]; $row = $set.Tabel.Rows[0]
+  if ($set.Soort -eq 'Regel') { $row['GL'] = "$($row['GL'])9"; $row['Omschrijving'] = "$($row['Omschrijving']) (aangepast)" } else { $row['Name'] = "$($row['Name']) (aangepast)" }
+  $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+  $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+  $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+  $fs = [IO.File]::Create(($Schermafdruk -replace '\.png$', '-bewerk.png')); $enc.Save($fs); $fs.Close()
+  if ($env:EOL_GUI_TEST -match 'bewerkbewaar') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0; Save-Bewerk }
+  $d.Close()
+}
+
 # ================================================================= logboek
 function Update-Logs {
   $C.lstLogs.Items.Clear()
@@ -1445,6 +1657,7 @@ $C.btnOphalen.Add_Click({ Invoke-Veilig { Get-Bestanden } })
 $C.btnAlles.Add_Click({ foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } } })
 $C.btnNiets.Add_Click({ foreach ($r in $script:Rijen) { $r.Kies = $false } })
 $C.btnBekijk.Add_Click({ Invoke-Veilig { Show-Inhoud } })
+$C.btnBewerk.Add_Click({ Invoke-Veilig { Show-Bewerk } })
 $C.dgBestanden.Add_MouseDoubleClick({ Invoke-Veilig { if ($C.dgBestanden.SelectedItem) { Show-Inhoud } } })
 $C.btnProef.Add_Click({ Invoke-Veilig { Start-Verwerking -Proef } })
 $C.btnUpload.Add_Click({ Invoke-Veilig { Start-Verwerking } })
@@ -1555,7 +1768,8 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   $W.Show(); $W.UpdateLayout()
   function Wait-Gui { $s = [Diagnostics.Stopwatch]::StartNew(); do { $W.Dispatcher.Invoke([action] {}, 'ContextIdle'); Start-Sleep -Milliseconds 100 } while (($script:Proc -or $script:Timer.IsEnabled) -and $s.Elapsed.TotalSeconds -lt 180) }
   if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
-  if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang') { Get-Bestanden; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
