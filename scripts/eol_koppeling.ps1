@@ -222,7 +222,9 @@ function Get-EolAlles([string]$Pad) {
   do { $r = Invoke-Eol GET $url; foreach ($x in @($r.d.results)) { if ($null -ne $x) { $x } }; $url = $r.d.__next } while ($url)
 }
 function Get-EolEerste([string]$Pad) { $r = Invoke-Eol GET $Pad; @($r.d.results) | Select-Object -First 1 }
-function Esc([string]$s) { $s.Replace("'", "''") }
+# Waarde voor in een $filter: ' verdubbelen (OData) en URL-coderen, anders breken tekens als + & # / % de query
+# (bv. een kostendrager met '+' werd dan niet gevonden en daarna dubbel aangemaakt: "Gegeven bestaat reeds").
+function Esc([string]$s) { [Uri]::EscapeDataString($s.Replace("'", "''")) }
 function ConvertFrom-EolDatum($d) {   # "/Date(1733702400000)/" -> DateTime (UTC-datum)
   if ($d -is [datetime]) { return $d }
   if ("$d" -match '/Date\((-?\d+)') { return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Matches[1]).UtcDateTime }
@@ -511,8 +513,16 @@ function Confirm-Kostendrager([string]$code, [string]$oms) {
   $r = if ($script:KdNieuw.Contains($code)) { $null } else { Get-EolEerste "hrm/Costunits?`$filter=Code eq '$(Esc $code)'&`$select=ID" }
   if (-not $r) {
     if ($Proef) { Write-Host "  (proef) kostendrager $code '$oms' zou aangemaakt worden"; [void]$script:Kostendragers.Add($code); return }
-    $null = Invoke-Eol POST 'hrm/Costunits' @{ Code = $code; Description = $(if ($oms) { $oms } else { $code }) }
-    Write-Host "  kostendrager aangemaakt: $code $oms"
+    try {
+      $null = Invoke-Eol POST 'hrm/Costunits' @{ Code = $code; Description = $(if ($oms) { $oms } else { $code }) }
+      Write-Host "  kostendrager aangemaakt: $code $oms"
+    } catch {
+      # Exact zegt dat hij al bestaat, maar het opzoeken vond hem niet (andere schrijfwijze, opzoekfout, ...):
+      # dan gewoon gebruiken. Klopt de code toch niet, dan weigert Exact de boeking zelf met een duidelijke melding.
+      if ("$($_.Exception.Message)" -match 'bestaat reeds|already exists') {
+        Write-Host "  kostendrager $code bestond al in Exact (niet gevonden bij het opzoeken), wordt gebruikt" -ForegroundColor DarkYellow
+      } else { throw "kostendrager '$code' aanmaken lukte niet: $($_.Exception.Message)" }
+    }
   }
   [void]$script:Kostendragers.Add($code); Add-Content -Path $KdCache -Value $code -Encoding UTF8
 }
