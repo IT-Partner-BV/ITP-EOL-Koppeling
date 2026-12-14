@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 $gevraagdeTaal = "$Taal".ToLower()   # -Taal = $script:Taal: eerst bewaren
 $Scripts = $PSScriptRoot
-$bron = (Resolve-Path (Join-Path $Scripts '..')).Path
+$bron = [IO.Path]::GetFullPath((Join-Path $Scripts '..'))
 
 # Verwijderen: dit script staat zelf in de map die weg moet. Eerst naar een tijdelijke map kopiëren en van daaruit
 # opnieuw starten (met de tijdelijke map als werkmap), anders blijft de installatiemap in gebruik.

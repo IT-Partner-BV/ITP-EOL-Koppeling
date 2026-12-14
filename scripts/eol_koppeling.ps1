@@ -59,7 +59,7 @@ $ErrorActionPreference = 'Stop'
 if ([Console]::IsOutputRedirected) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {} }
 if ($Bestanden) { $Bestanden = @($Bestanden | ForEach-Object { "$_" -split '[;,]' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }   # -File geeft "a;b" als één tekst
 function Out-GuiJson($o) { [Console]::Out.WriteLine('##JSON##' + ($o | ConvertTo-Json -Depth 6 -Compress)) }
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $kp = Join-Path $root 'klant.psd1'   # optioneel: zonder klant.psd1 komt alles uit eol_instellingen.psd1 (programma)
 $cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
 # Instellingen uit het programma (eol_gui.ps1) gaan in een apart bestand en overschrijven klant.psd1 (klant.psd1 blijft onaangeroerd).

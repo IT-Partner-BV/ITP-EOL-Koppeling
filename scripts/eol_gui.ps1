@@ -22,7 +22,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 
 $Scripts = $PSScriptRoot
-$Root = (Resolve-Path (Join-Path $Scripts '..')).Path
+$Root = [IO.Path]::GetFullPath((Join-Path $Scripts '..'))
 $Koppeling = Join-Path $Scripts 'eol_koppeling.ps1'
 $InstBestand = Join-Path $Root 'eol_instellingen.psd1'
 $NL = [Globalization.CultureInfo]::GetCultureInfo('nl-BE')
@@ -1200,7 +1200,13 @@ function Send-OutlookMail([string]$aan, [string]$cc, [string]$onderwerp, [string
   if (-not $aan) { throw (T 'Vul bij Instellingen > Meldingen een adres in bij "Aan".') }
   try { $ol = New-Object -ComObject Outlook.Application } catch { throw (T 'Outlook (klassiek) is niet geïnstalleerd of kan niet gestart worden voor deze Windows-gebruiker.') }
   $m = $ol.CreateItem(0); $m.To = $aan; if ($cc) { $m.CC = $cc }; $m.Subject = $onderwerp; $m.HTMLBody = $html
-  foreach ($b in $bijlagen) { if ($b -and (Test-Path $b)) { [void]$m.Attachments.Add($b) } }
+  # bijlage die Outlook niet aanvaardt (bv. vreemd netwerkpad): mail toch versturen, met het pad in de tekst
+  foreach ($b in $bijlagen) {
+    if (-not $b -or -not (Test-Path -LiteralPath $b)) { continue }
+    $echt = (Get-Item -LiteralPath $b).FullName -replace '^Microsoft\.PowerShell\.Core\\FileSystem::', ''
+    try { [void]$m.Attachments.Add($echt) }
+    catch { $m.HTMLBody = $m.HTMLBody + "<p style=""font:12px Segoe UI;color:#5C6379"">$([Net.WebUtility]::HtmlEncode((T 'Volledige log:'))) $([Net.WebUtility]::HtmlEncode($echt))</p>" }
+  }
   if ($toon) { $m.Display() } else { $m.Send() }
 }
 function Send-ResultaatMail {
