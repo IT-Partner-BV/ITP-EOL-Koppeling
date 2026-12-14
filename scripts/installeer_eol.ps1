@@ -34,7 +34,12 @@ if (-not $Doel) {
   }
 }
 # Pakket van GitHub (ITP-EOL-Koppeling-1.2.3): vaste map zonder versienummer, zodat een latere installatie dezelfde map gebruikt
-if (-not $Doel) { $Doel = Join-Path 'C:\Tools' ((Split-Path $bron -Leaf) -replace '-\d+\.\d+\.\d+$', '') }
+# Mapnaam van het pakket enkel gebruiken als het er een is (KlantEOL, ITP-EOL-Koppeling-1.2.3); is de zip bv. rechtstreeks
+# in Downloads uitgepakt, dan gewoon C:\Tools\ITP-EOL-Koppeling.
+if (-not $Doel) {
+  $leaf = (Split-Path $bron -Leaf) -replace '-\d+\.\d+\.\d+$', ''
+  $Doel = Join-Path 'C:\Tools' $(if ($leaf -match '(?i)EOL|Koppeling') { $leaf } else { 'ITP-EOL-Koppeling' })
+}
 $bestaand = Test-Path (Join-Path $Doel 'scripts\eol_gui.ps1')
 
 # Taal: die van een bestaande installatie, anders die van Windows (Engels als Windows geen NL/FR is)
@@ -225,16 +230,19 @@ function Show-Stap([string]$t) { $C.lblStap.Text = $t; $W.Dispatcher.Invoke([act
 
 function Install-Eol {
   Show-Stap (T 'Bestanden kopiëren ...')
+  # Enkel de onderdelen van het programma kopiëren (scripts, Installeer.cmd, klant.psd1), nooit de hele map waarin het
+  # pakket staat: is de zip rechtstreeks in Downloads uitgepakt, dan blijft de rest van Downloads waar ze is.
   if ($bron.TrimEnd('\') -ne $Doel.TrimEnd('\')) {
-    New-Item -ItemType Directory -Force $Doel | Out-Null
-    $xf = @(); foreach ($f in 'klant.psd1', 'eol_instellingen.psd1') { if (Test-Path (Join-Path $Doel $f)) { $xf += $f } }
-    $arg = @($bron, $Doel, '/E', '/NJH', '/NJS', '/NP', '/NFL', '/NDL', '/R:2', '/W:2', '/XD', (Join-Path $bron 'logs'), (Join-Path $bron 'archief'), (Join-Path $bron 'werk'))
-    if ($xf) { $arg += '/XF'; $arg += $xf }
+    New-Item -ItemType Directory -Force (Join-Path $Doel 'scripts') | Out-Null
+    $arg = @((Join-Path $bron 'scripts'), (Join-Path $Doel 'scripts'), '/E', '/NJH', '/NJS', '/NP', '/NFL', '/NDL', '/R:2', '/W:2')
     $p = Start-Process robocopy -ArgumentList ($arg | ForEach-Object { if ($_ -match '\s') { "`"$($_.TrimEnd('\'))`"" } else { $_ } }) -WindowStyle Hidden -PassThru
     while (-not $p.HasExited) { $W.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background); Start-Sleep -Milliseconds 50 }
     if ($p.ExitCode -ge 8) { throw (T 'Kopiëren mislukt (robocopy {0})' $p.ExitCode) }
+    $cmd = Join-Path $bron 'Installeer.cmd'; if (Test-Path $cmd) { Copy-Item $cmd $Doel -Force }
+    # klant.psd1 van het pakket enkel bij een nieuwe installatie (een bestaande blijft zoals ze is)
+    $kpBron = Join-Path $bron 'klant.psd1'; if ((Test-Path $kpBron) -and -not (Test-Path (Join-Path $Doel 'klant.psd1'))) { Copy-Item $kpBron $Doel }
   }
-  Get-ChildItem $Doel -Recurse -File | Unblock-File
+  Get-ChildItem (Join-Path $Doel 'scripts') -Recurse -File | Unblock-File
 
   Show-Stap (T 'Taal instellen ...')   # Taal = '..' in eol_instellingen.psd1 (de rest van het bestand blijft zoals het is)
   $r = "  Taal = '$($script:Taal)'"
