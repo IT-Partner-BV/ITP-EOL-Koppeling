@@ -438,3 +438,103 @@ foreach ($r in @(
 @('Het btw-nummer van de klant klopt niet (controlecijfer). Corrigeer het btw-nummer in het DMS; daarna wordt het bestand opnieuw verwerkt.', 'Le numéro de TVA du client n''est pas correct (chiffre de contrôle). Corrigez le numéro de TVA dans le DMS ; le fichier sera ensuite retraité.', 'The customer''s VAT number is incorrect (check digit). Correct the VAT number in the DMS; the file will then be processed again.'),
 @('Probleem met de kostendrager (bv. verplicht of onbekend). Kijk de kostendragers na in Exact.', 'Problème avec l''unité de coût (p. ex. obligatoire ou inconnue). Vérifiez les unités de coût dans Exact.', 'Problem with the cost unit (e.g. mandatory or unknown). Check the cost units in Exact.')
 )) { $script:EolTekst[$r[0]] = @($r[1], $r[2]) }
+
+# ---- Meldingen met gegevens erin (verloop in het programma, foutmeldingen in het resultaat en de mail).
+# Het logbestand op schijf blijft Nederlands; enkel wat op het scherm of in de mail komt, wordt hiermee vertaald.
+# @(regex op de Nederlandse tekst, frans, engels) - vervangingen met $1, $2 ... Volgorde telt: eerst regelvormen, dan stukken.
+$script:EolPatronen = @(
+# stapnamen (in 'FOUT ... in stap ''...''')
+@('(?<=stap '')Klanten ', 'Clients ', 'Customers '),
+@('(?<=stap '')Boekingen ', 'Écritures ', 'Entries '),
+@('(?<=stap '')Bestanden zoeken(?='')', 'Recherche des fichiers', 'Finding files'),
+@('(?<=stap '')Verbinden met de GDS-share(?='')', 'Connexion au partage GDS', 'Connecting to the GDS share'),
+@('(?<=stap '')Opzoektabellen \(administratie ', 'Tables de référence (administration ', 'Lookup tables (administration '),
+# regelvormen
+@('^(\s*)FOUT dealer (\S+) in stap ''(.*?)'': ', '$1ERREUR concessionnaire $2 à l''étape « $3 » : ', '$1ERROR dealer $2 in step ''$3'': '),
+@('^(\s*)FOUT in stap ''(.*?)'': ', '$1ERREUR à l''étape « $2 » : ', '$1ERROR in step ''$2'': '),
+@('^(\s*)FOUT klant (.*?): ', '$1ERREUR client $2 : ', '$1ERROR customer $2: '),
+@('^(\s*)FOUT Verkoop (\S+): ', '$1ERREUR vente $2 : ', '$1ERROR sales entry $2: '),
+@('^(\s*)FOUT Memoriaal (\S+): ', '$1ERREUR opération diverse $2 : ', '$1ERROR general journal entry $2: '),
+@('^(\s*)FOUT: ', '$1ERREUR : ', '$1ERROR: '),
+@('^#### Dealer (\S+) -> Exact-administratie (\S+) : (\d+) ACC- en (\d+) MUT-bestanden in ', '#### Concessionnaire $1 -> administration Exact $2 : $3 fichier(s) ACC et $4 fichier(s) MUT dans ', '#### Dealer $1 -> Exact administration $2: $3 ACC and $4 MUT file(s) in '),
+@(' \(PROEF: niets schrijven of verplaatsen\)$', ' (TEST : rien n''est écrit ni déplacé)', ' (TEST: nothing is written or moved)'),
+@(' \(OFFLINE: enkel lezen en controleren\)$', ' (HORS LIGNE : lecture et contrôle uniquement)', ' (OFFLINE: read and check only)'),
+@('^#### Dealer (\S+) -> administratie (\S+)$', '#### Concessionnaire $1 -> administration $2', '#### Dealer $1 -> administration $2'),
+@('^== Kredietcontrole: openstaande posten naar (.*)$', '== Contrôle de crédit : postes ouverts vers $1', '== Credit check: open items to $1'),
+@('^OFFLINE: (\d+) boekingen zoals ze naar Exact zouden gaan \(met fictieve id''s\): ', 'HORS LIGNE : $1 écriture(s) telles qu''elles iraient vers Exact (avec des id fictifs) : ', 'OFFLINE: $1 entries as they would go to Exact (with dummy ids): '),
+@('^Klaar, geen fouten\.$', 'Terminé, aucune erreur.', 'Done, no errors.'),
+@('^(\d+) fout\(en\):$', '$1 erreur(s) :', '$1 error(s):'),
+@('^Duur: ', 'Durée : ', 'Duration: '),
+@(', Exact API nog (\d+) aanroepen vandaag$', ', API Exact : encore $1 appels aujourd''hui', ', Exact API: $1 calls left today'),
+@('^Opzoektabellen ophalen uit Exact\.\.\.$', 'Récupération des tables de référence depuis Exact...', 'Fetching lookup tables from Exact...'),
+@('^(\s*)(\d+) klanten, (\d+) fout\(en\) ', '$1$2 client(s), $3 erreur(s) ', '$1$2 customer(s), $3 error(s) '),
+@('^(\s*)(\d+) boekingen: (\d+) te boeken, (\d+) stonden al, (\d+) fout\(en\) ', '$1$2 écriture(s) : $3 à comptabiliser, $4 existaient déjà, $5 erreur(s) ', '$1$2 entries: $3 to book, $4 already there, $5 error(s) '),
+@('^(\s*)(\d+) boekingen: (\d+) geboekt, (\d+) stonden al, (\d+) fout\(en\) ', '$1$2 écriture(s) : $3 comptabilisée(s), $4 existaient déjà, $5 erreur(s) ', '$1$2 entries: $3 booked, $4 already there, $5 error(s) '),
+@('\((\d+) s, (\d+) oproepen naar Exact: (\d+) s\)', '($1 s, $2 appels à Exact : $3 s)', '($1 s, $2 calls to Exact: $3 s)'),
+@('^(\s*)\(proef\) klant (.*): ongewijzigd$', '$1(test) client $2 : inchangé', '$1(test) customer $2: unchanged'),
+@('^(\s*)\(proef\) klant (.*): bijwerken$', '$1(test) client $2 : à mettre à jour', '$1(test) customer $2: to update'),
+@('^(\s*)\(proef\) klant (.*): NIEUW aanmaken$', '$1(test) client $2 : NOUVEAU à créer', '$1(test) customer $2: NEW, to create'),
+@('^(\s*)klant (.*): ongewijzigd$', '$1client $2 : inchangé', '$1customer $2: unchanged'),
+@('^(\s*)klant (.*): bijgewerkt$', '$1client $2 : mis à jour', '$1customer $2: updated'),
+@('^(\s*)klant (.*): aangemaakt$', '$1client $2 : créé', '$1customer $2: created'),
+@('^(\s*)Verkoop (\S+) stond al in Exact$', '$1Vente $2 existait déjà dans Exact', '$1Sales entry $2 was already in Exact'),
+@('^(\s*)Memoriaal (\S+) stond al in Exact$', '$1Opération diverse $2 existait déjà dans Exact', '$1General journal entry $2 was already in Exact'),
+@('^(\s*)Verkoop (\S+) geboekt$', '$1Vente $2 comptabilisée', '$1Sales entry $2 booked'),
+@('^(\s*)Memoriaal (\S+) geboekt$', '$1Opération diverse $2 comptabilisée', '$1General journal entry $2 booked'),
+@('^(\s*)\(proef\) Verkoop ', '$1(test) Vente ', '$1(test) Sales entry '),
+@('^(\s*)\(proef\) Memoriaal ', '$1(test) Opération diverse ', '$1(test) General journal entry '),
+@('^(\s*)-> verplaatst naar ', '$1-> déplacé vers ', '$1-> moved to '),
+@('^(\s*)let op: (.*) is geen geldige UTF-8; gelezen als (.*)$', '$1attention : $2 n''est pas en UTF-8 valide ; lu comme $3', '$1note: $2 is not valid UTF-8; read as $3'),
+@('^(\s*)let op: (.*) bevat (\d+) ongeldig\(e\) teken\(s\), vervangen door ''\?'' \(bv\. (.*)\)$', '$1attention : $2 contient $3 caractère(s) invalide(s), remplacé(s) par ''?'' (p. ex. $4)', '$1note: $2 contains $3 invalid character(s), replaced by ''?'' (e.g. $4)'),
+@('^Let op: (\d+) bestand\(en\) van een dealer/vestiging zonder Exact-administratie, overgeslagen \(Instellingen > 4\): ', 'Attention : $1 fichier(s) d''un concessionnaire/site sans administration Exact, ignoré(s) (Paramètres > 4) : ', 'Note: $1 file(s) of a dealer/branch without an Exact administration, skipped (Settings > 4): '),
+@('^(\s*)kostendrager aangemaakt: ', '$1unité de coût créée : ', '$1cost unit created: '),
+@('^(\s*)\(proef\) kostendrager (\S+) ''(.*)'' zou aangemaakt worden$', '$1(test) l''unité de coût $2 « $3 » serait créée', '$1(test) cost unit $2 ''$3'' would be created'),
+@('^(\s*)kostendrager (\S+) bestond al in Exact \(niet gevonden bij het opzoeken\), wordt gebruikt$', '$1l''unité de coût $2 existait déjà dans Exact, elle est utilisée', '$1cost unit $2 already existed in Exact and is used'),
+@('^(\s*)LET OP klant (.*): betalingsvoorwaarde ''(.*)'' uit het DMS bestaat niet in administratie (\S+); de betalingsvoorwaarde in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : la condition de paiement « $3 » du DMS n''existe pas dans l''administration $4 ; la condition dans Exact reste inchangée', '$1NOTE customer $2: payment condition ''$3'' from the DMS does not exist in administration $4; the condition in Exact is unchanged'),
+@('^(\s*)afronding (\S+) \(lijn (.*)\) verwerkt in de btw van de grootste regel$', '$1arrondi $2 (ligne $3) intégré dans la TVA de la plus grande ligne', '$1rounding $2 (line $3) added to the VAT of the largest line'),
+@('^(\s*)\(limiet per minuut bereikt, (\d+) s wachten\)$', '$1(limite par minute atteinte, attente de $2 s)', '$1(per-minute limit reached, waiting $2 s)'),
+@('^Bestand aanpassen: (.*) \((\d+) wijziging\(en\)\)$', 'Modification du fichier : $1 ($2 modification(s))', 'Editing file: $1 ($2 change(s))'),
+@('^(\s*)aangepast: ', '$1modifié : ', '$1changed: '),
+@('(?<=modifié : |changed: )boekstuk (\S+) lijn (\S+) \| ', 'écriture $1 ligne $2 | ', 'entry $1 line $2 | '),
+@('(?<=modifié : |changed: )boekstuk (\S+) \| ', 'écriture $1 | ', 'entry $1 | '),
+@('(?<=modifié : |changed: )klant (\S+) \| ', 'client $1 | ', 'customer $1 | '),
+@('^(\s*)(\d+) openstaande posten van (\d+) klanten -> ', '$1$2 postes ouverts de $3 client(s) -> ', '$1$2 open items of $3 customer(s) -> '),
+# stukken (foutmeldingen van de koppeling zelf)
+@('HTTP (\d+) bij (\S+) (\S+): ', 'HTTP $1 sur $2 $3 : ', 'HTTP $1 on $2 $3: '),
+@('Kon het bestand niet lezen: ', 'Impossible de lire le fichier : ', 'Could not read the file: '),
+@('geen geldig XML-bestand \(', 'fichier XML invalide (', 'not a valid XML file ('),
+@('grootboekrekening (\S+) bestaat niet in Exact', 'le compte général $1 n''existe pas dans Exact', 'G/L account $1 does not exist in Exact'),
+@('kostenplaats (\S+) bestaat niet in Exact', 'le centre de coûts $1 n''existe pas dans Exact', 'cost center $1 does not exist in Exact'),
+@('btw-code ''(.*?)'' bestaat niet in Exact', 'le code TVA « $1 » n''existe pas dans Exact', 'VAT code ''$1'' does not exist in Exact'),
+@('klant (\S+) bestaat niet in Exact \(nog niet aangemaakt via een ACC-bestand\?\)', 'le client $1 n''existe pas dans Exact (pas encore créé via un fichier ACC ?)', 'customer $1 does not exist in Exact (not yet created through an ACC file?)'),
+@('klant (\S+) bestaat niet in Exact', 'le client $1 n''existe pas dans Exact', 'customer $1 does not exist in Exact'),
+@('betalingsconditie (\S+) bestaat niet in Exact', 'la condition de paiement $1 n''existe pas dans Exact', 'payment condition $1 does not exist in Exact'),
+@('betalingsvoorwaarde ''(.*?)'' bestaat niet in Exact \(administratie (\S+)\)', 'la condition de paiement « $1 » n''existe pas dans Exact (administration $2)', 'payment condition ''$1'' does not exist in Exact (administration $2)'),
+@('geen boekperiode in Exact voor (\S+)', 'pas de période comptable dans Exact pour le $1', 'no financial period in Exact for $1'),
+@('dagboek (\S+) rekent btw en lijn (\S+) heeft er geen; geen btw-code zonder btw gekend \(EolGeenBtwCode\)', 'le journal $1 calcule la TVA et la ligne $2 n''en a pas ; aucun code TVA « sans TVA » connu (EolGeenBtwCode)', 'journal $1 charges VAT and line $2 has none; no ''no VAT'' code known (EolGeenBtwCode)'),
+@('lijn (.*?) heeft geen btw; geen btw-code zonder btw gekend \(EolGeenBtwCode in klant\.psd1\)', 'la ligne $1 n''a pas de TVA ; aucun code TVA « sans TVA » connu (EolGeenBtwCode dans klant.psd1)', 'line $1 has no VAT; no ''no VAT'' code known (EolGeenBtwCode in klant.psd1)'),
+@('kostendrager ''(.*?)'' aanmaken lukte niet: ', 'la création de l''unité de coût « $1 » a échoué : ', 'creating cost unit ''$1'' failed: '),
+@('boeking niet in evenwicht \(saldo (\S+)\)', 'écriture non équilibrée (solde $1)', 'entry does not balance (balance $1)'),
+@('klantregel (\S+) <> som omzet\+btw (\S+)', 'ligne client $1 <> somme chiffre d''affaires + TVA $2', 'customer line $1 <> sum of revenue + VAT $2'),
+@('lijn (\S+): munt (\S+) \(enkel EUR voorzien\)', 'ligne $1 : devise $2 (seul l''EUR est prévu)', 'line $1: currency $2 (only EUR is supported)'),
+@('onbekend transactietype (\S+)', 'type de transaction inconnu $1', 'unknown transaction type $1'),
+@('verwacht 1 klantregel, gevonden (\d+)', '1 ligne client attendue, $1 trouvée(s)', 'expected 1 customer line, found $1'),
+@('\bgeen dagboek\b', 'pas de journal', 'no journal'),
+@('\bgeen regels\b', 'pas de lignes', 'no lines'),
+@('Daglimiet van de Exact API bijna bereikt \(nog (\d+)\); gestopt, de rest volgt morgen\.', 'Limite journalière de l''API Exact presque atteinte (encore $1) ; arrêt, le reste suivra demain.', 'Exact API daily limit almost reached ($1 left); stopped, the rest follows tomorrow.'),
+@('GDS-map niet bereikbaar: ', 'Dossier GDS inaccessible : ', 'GDS folder not reachable: '),
+@('Exact Online onbereikbaar \((.*?)\): ', 'Exact Online inaccessible ($1) : ', 'Exact Online unreachable ($1): '),
+@('Bestand niet gevonden: ', 'Fichier introuvable : ', 'File not found: '),
+@('Exact-administratie ontbreekt voor dealer (\S+): programma > Instellingen > 4\. Dealers en Exact-administraties.*$', 'Administration Exact manquante pour le concessionnaire $1 : programme > Paramètres > 4. Concessionnaires et administrations Exact.', 'Exact administration missing for dealer $1: program > Settings > 4. Dealers and Exact administrations.')
+)
+$script:EolPatronenRx = @(foreach ($p in $script:EolPatronen) { , @([regex]::new($p[0], 'Compiled'), $p[1], $p[2]) })
+
+# Tekst (regel van het verloop of foutmelding) in de taal van het programma: eerst de vaste vertaling, anders de patronen.
+function Convert-EolTekst([string]$t) {
+  if (-not $t -or -not $script:Taal -or $script:Taal -eq 'nl') { return $t }
+  $v = $null
+  if ($script:EolTekst.TryGetValue($t, [ref]$v)) { return $v[$(if ($script:Taal -eq 'fr') { 0 } else { 1 })] }
+  $i = if ($script:Taal -eq 'fr') { 1 } else { 2 }
+  foreach ($p in $script:EolPatronenRx) { if ($p[0].IsMatch($t)) { $t = $p[0].Replace($t, $p[$i]) } }
+  $t
+}

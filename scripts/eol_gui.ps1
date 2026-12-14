@@ -954,7 +954,7 @@ function Push-Tekst([string]$t, [switch]$Einde) {
   if ($regels.Count -le 1 -and -not $Einde) { return }
   $stap = @($af | Where-Object { $_ -match '^##STAP##' }); if ($stap.Count) { Update-Voortgang $stap[-1].Substring(8) }
   $toon = @($af | Where-Object { $_ -notmatch '^##(JSON|STAP)##' -and $_ -notmatch '^\*{10}|^Transcript|^Windows PowerShell transcript' })
-  if ($toon.Count) { Add-Log (($toon -join "`r`n") + "`r`n") }
+  if ($toon.Count) { Add-Log ((@($toon | ForEach-Object { Convert-EolTekst $_ }) -join "`r`n") + "`r`n") }   # scherm in de taal van het programma; het logbestand blijft Nederlands
 }
 $script:Timer.Add_Tick({
   try {
@@ -1050,7 +1050,7 @@ function Get-Bestanden {
     $j = $json | Where-Object { $_.PSObject.Properties['Bestanden'] -or $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
     if (-not $j -or $j.Fout) {
       $script:ShareOk = $false; Update-Status
-      $m = if ($j.Fout) { "$(T $j.Fout)`n`n$(T 'Wat te doen:') $($j.Uitleg)" } else { "$(T 'Geen antwoord van eol_koppeling.ps1.')`n$err" }
+      $m = if ($j.Fout) { "$(Convert-EolTekst $j.Fout)`n`n$(T 'Wat te doen:') $($j.Uitleg)" } else { "$(T 'Geen antwoord van eol_koppeling.ps1.')`n$err" }
       if (Show-Dialoog -Titel 'GDS-share' -Soort Warning -Kop 'Bestanden ophalen mislukt.' -Tekst $m -Ja 'Naar instellingen' -Nee 'Sluiten') { Show-ShareInstelling }
       return
     }
@@ -1127,7 +1127,7 @@ function Show-Resultaat($res, $code, $err) {
       $o = New-Object EolFout
       $o.Kop = switch ($f.Soort) { 'Klant' { T 'Klant {0}' $f.Wat } 'Verkoop' { T 'Verkoopboeking {0}' $f.Wat } 'Memoriaal' { T 'Memoriaalboeking {0}' $f.Wat } default { "$(T $f.Soort) $($f.Wat)".Trim() } }
       $o.Bestand = (@($f.Bestand, $(if ($f.Administratie) { T 'administratie {0}' $f.Administratie })) | Where-Object { $_ }) -join '  ·  '
-      $o.Melding = T $f.Melding; $o.Uitleg = $f.Uitleg   # vaste meldingen vertaald; meldingen van Exact zoals Exact ze geeft
+      $o.Melding = Convert-EolTekst $f.Melding; $o.Uitleg = $f.Uitleg   # meldingen van de koppeling vertaald; meldingen van Exact zoals Exact ze geeft
       $fouten.Add($o)
     }
   } else {
@@ -1261,7 +1261,7 @@ function Show-Inhoud {
   Start-Eol "-Lijst -Toon $(Quote $r.Bestand)" {
     param($json, $code, $err)
     $j = $json | Select-Object -Last 1
-    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
+    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { Convert-EolTekst $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
     $r = $script:ToonRij
     if ($j.Soort -eq 'ACC') {
       $t = ConvertTo-Tabel $j.Klanten @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
@@ -1383,7 +1383,7 @@ function Show-Bewerk {
   Start-Eol "-Lijst -Toon $(Quote $r.Bestand) -Bewerk" {
     param($json, $code, $err)
     $j = $json | Select-Object -Last 1
-    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { $j.Fout } else { $err })" 'Bestand bewerken' 'Warning'; return }
+    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { Convert-EolTekst $j.Fout } else { $err })" 'Bestand bewerken' 'Warning'; return }
     Open-Bewerker $j $script:BewerkRij
   } (T '{0} openen om te bewerken' $r.Bestand)
 }
@@ -1466,10 +1466,10 @@ function Save-Bewerk {
     $regels = @($tekst -split "`r?`n")
     $j = $regels | Where-Object { $_ -like '##JSON##*' } | Select-Object -Last 1 | ForEach-Object { $_.Substring(8) | ConvertFrom-Json }
   } finally { $d.Cursor = $null; Remove-Item $tmp, "$uit.err" -Force -ErrorAction SilentlyContinue }
-  Add-Log "---- $((Get-Date).ToString('HH:mm:ss'))  $(T 'Bestand bewerken'): $($script:Bew.Bestand)`r`n$((@($regels | Where-Object { $_ -notlike '##JSON##*' }) -join "`r`n"))`r`n"
+  Add-Log "---- $((Get-Date).ToString('HH:mm:ss'))  $(T 'Bestand bewerken'): $($script:Bew.Bestand)`r`n$((@($regels | Where-Object { $_ -notlike '##JSON##*' } | ForEach-Object { Convert-EolTekst $_ }) -join "`r`n"))`r`n"
   Remove-Item $uit -Force -ErrorAction SilentlyContinue
   if (-not $j) { Show-Melding "$(T 'Bewaren mislukt.')`n`n$(T 'Geen antwoord van de koppeling.')" 'Bestand bewerken' 'Error'; return }
-  if ($j.Fout) { Show-Melding "$(T 'Bewaren mislukt: er is niets gewijzigd.')`n`n$($j.Fout)" 'Bestand bewerken' 'Error'; return }
+  if ($j.Fout) { Show-Melding "$(T 'Bewaren mislukt: er is niets gewijzigd.')`n`n$(Convert-EolTekst $j.Fout)" 'Bestand bewerken' 'Error'; return }
   if (-not $j.Ok) { Show-Melding "$(T 'Niet bewaard: deze boeking(en) kloppen dan niet meer.')`n`n$(@($j.Problemen) -join "`n")`n`n$(T 'Pas ook de andere regels aan zodat de boeking weer in evenwicht is, en bewaar opnieuw.')" 'Bestand bewerken' 'Warning'; return }
   $script:Bew.Bewaard = $true
   Set-Voet (T '{0}: {1} wijziging(en) bewaard.' $script:Bew.Bestand $j.Aantal)
@@ -1720,7 +1720,7 @@ $C.btnAdmins.Add_Click({ Invoke-Veilig {
     $f = $json | Where-Object { $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
     if ($f) {
       Update-Status
-      $txt = "$(T $f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`n$(T 'Wat te doen:') $($f.Uitleg)" })
+      $txt = "$(Convert-EolTekst $f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`n$(T 'Wat te doen:') $($f.Uitleg)" })
       if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
       return
     }
