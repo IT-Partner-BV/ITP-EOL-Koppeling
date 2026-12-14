@@ -51,6 +51,8 @@ param(
   [string]$SetupCode,    # setup zonder vragen: code uit de redirect; client secret staat al in de kluis (GUI)
   [switch]$Json,         # -Administraties: resultaat als JSON
   [string]$Toon,         # met -Lijst: inhoud van dit ene bestand als JSON (klanten of boekingen)
+  [switch]$Bewerk,       # met -Lijst -Toon: de aanpasbare velden (GUI: Bestand bewerken)
+  [string]$Wijzigingen,  # met -Lijst -Toon: JSON-bestand met wijzigingen; toepassen en het bestand bewaren
   [switch]$Gui           # op het einde een JSON-samenvatting (bestanden, fouten met uitleg) voor de GUI
 )
 $ErrorActionPreference = 'Stop'
@@ -400,7 +402,9 @@ function Read-AccBestand([string]$pad) {
 
 function Read-MutBestand([string]$pad) {
   $x = Read-EolXml $pad
-  foreach ($t in $x.SelectNodes('/eExact/GLTransactions/GLTransaction')) {
+  foreach ($t in $x.SelectNodes('/eExact/GLTransactions/GLTransaction')) { ConvertFrom-MutNode $t }
+}
+function ConvertFrom-MutNode($t) {
     $regels = foreach ($l in $t.SelectNodes('GLTransactionLine')) {
       $fa = $l.SelectSingleNode('ForeignAmount')
       [pscustomobject]@{
@@ -413,7 +417,130 @@ function Read-MutBestand([string]$pad) {
     [pscustomobject]@{
       Boekstuk = [int](Get-Attr $t '@entry'); Soort = [int](Get-Attr $t 'TransactionType/@number'); Dagboek = Get-Attr $t 'Journal/@code'
       Betaalconditie = Get-Attr $t 'PaymentCondition/@code'; Datum = Get-Tekst $t 'Date'; Regels = @($regels | Sort-Object Lijn) }
+}
+
+# ============================================================== Bestand bewerken (GUI, enkel als het in de instellingen aanstaat)
+# Aanpasbare velden: naam -> XPath t.o.v. het Account (ADR/ = het bezoekadres), de GLTransaction of de GLTransactionLine.
+$script:BewerkVelden = @{
+  ACC = [ordered]@{ Name = 'Name'; AddressLine1 = 'ADR/AddressLine1'; AddressLine2 = 'ADR/AddressLine2'; AddressLine3 = 'ADR/AddressLine3'
+                    Postcode = 'ADR/PostalCode'; City = 'ADR/City'; Country = 'ADR/Country/@code'; VATNumber = 'VATNumber'
+                    PaymentConditionSales = 'SalesPaymentCondition/@code'; Language = 'Language/@code'; Phone = 'Phone'; Fax = 'Fax' }
+  Kop = [ordered]@{ Datum = 'Date'; Dagboek = 'Journal/@code' }
+  Regel = [ordered]@{ GL = 'GLAccount/@code'; Omschrijving = 'Description'; Klant = 'Account/@code'; Kostenplaats = 'Costcenter/@code'
+                      Kostendrager = 'Costunit/@code'; KdOmschrijving = 'Costunit/Description'; Btw = 'ForeignAmount/VAT/@code'
+                      Bedrag = 'ForeignAmount/Value'; BtwBasis = 'ForeignAmount/VATBaseAmount'; BtwBedrag = 'ForeignAmount/VATAmount'
+                      Datum = 'Date'; Vervaldag = 'DueDate' }
+}
+$script:BewerkBedragen = 'Bedrag', 'BtwBasis', 'BtwBedrag'
+function Get-AccAdres($a) { $adr = $a.SelectSingleNode("Address[@type='VIS']"); if (-not $adr) { $adr = $a.SelectSingleNode('Address') }; $adr }
+function Get-BewerkWaarde($node, [string]$pad) {
+  if ($pad -like 'ADR/*') { $node = Get-AccAdres $node; $pad = $pad.Substring(4); if (-not $node) { return '' } }
+  $deel = $pad -split '/@'
+  $n = if ($deel[0]) { $node.SelectSingleNode($deel[0]) } else { $node }
+  if (-not $n) { return '' }
+  if ($deel.Count -gt 1) { "$($n.GetAttribute($deel[1]))" } else { "$($n.InnerText)" }
+}
+function Set-BewerkWaarde($node, [string]$pad, [string]$waarde) {
+  if ($pad -like 'ADR/*') {
+    $adr = Get-AccAdres $node
+    if (-not $adr) { $adr = $node.OwnerDocument.CreateElement('Address'); $adr.SetAttribute('type', 'VIS'); $adr.SetAttribute('default', '1'); [void]$node.AppendChild($adr) }
+    $node = $adr; $pad = $pad.Substring(4)
   }
+  $deel = $pad -split '/@'
+  $n = $node
+  if ($deel[0]) {
+    foreach ($naam in $deel[0] -split '/') {
+      $kind = $n.SelectSingleNode($naam)
+      if (-not $kind) { if ($waarde -eq '') { return }; $kind = $n.OwnerDocument.CreateElement($naam); [void]$n.AppendChild($kind) }
+      $n = $kind
+    }
+  }
+  if ($deel.Count -gt 1) { $n.SetAttribute($deel[1], $waarde) } else { $n.InnerText = $waarde }
+}
+# Bedrag in de stijl van GDS schrijven (000000081.65 / -00000081.65): zelfde lengte als het oude, anders gewoon 81.65
+function Format-GdsBedrag([decimal]$b, [string]$oud) {
+  $t = [math]::Abs($b).ToString('0.00', $Inv)
+  if ($oud -match '^\s*-?0\d') { $t = $t.PadLeft($oud.Trim().Length - [int]($b -lt 0), '0') }
+  if ($b -lt 0) { "-$t" } else { $t }
+}
+function Get-BewerkInhoud([string]$pad) {
+  $x = Read-EolXml $pad
+  if ((Split-Path $pad -Leaf) -match '^ACC_') {
+    $i = 0
+    $rec = foreach ($a in $x.SelectNodes('/eExact/Accounts/Account')) {
+      $o = [ordered]@{ I = $i; Code = Get-Attr $a '@code' }; $i++
+      foreach ($v in $script:BewerkVelden.ACC.GetEnumerator()) { $o[$v.Name] = Get-BewerkWaarde $a $v.Value }
+      [pscustomobject]$o
+    }
+    return [pscustomobject]@{ Soort = 'ACC'; Velden = @($script:BewerkVelden.ACC.Keys); Klanten = @($rec) }
+  }
+  $i = 0
+  $b = foreach ($t in $x.SelectNodes('/eExact/GLTransactions/GLTransaction')) {
+    $o = [ordered]@{ I = $i; Boekstuk = Get-Attr $t '@entry'; Type = Get-Attr $t 'TransactionType/@number' }; $i++
+    foreach ($v in $script:BewerkVelden.Kop.GetEnumerator()) { $o[$v.Name] = Get-BewerkWaarde $t $v.Value }
+    $o.Controle = (@(Test-Boeking (ConvertFrom-MutNode $t)) -join '; ')
+    $l = 0
+    $o.Regels = @(foreach ($r in $t.SelectNodes('GLTransactionLine')) {
+      $ro = [ordered]@{ L = $l; Lijn = Get-Attr $r '@line' }; $l++
+      foreach ($v in $script:BewerkVelden.Regel.GetEnumerator()) {
+        $w = Get-BewerkWaarde $r $v.Value
+        $ro[$v.Name] = if ($script:BewerkBedragen -contains $v.Name -and "$w".Trim()) { (Get-Waarde $w).ToString('0.00', $Inv) } else { $w }
+      }
+      [pscustomobject]$ro
+    })
+    [pscustomobject]$o
+  }
+  [pscustomobject]@{ Soort = 'MUT'; VeldenKop = @($script:BewerkVelden.Kop.Keys); VeldenRegel = @($script:BewerkVelden.Regel.Keys); Boekingen = @($b) }
+}
+# Wijzigingen = @( @{ T = index boeking/klant; L = index regel (-1 = kop/klant); Veld; Oud; Nieuw } ).
+# Oud moet nog kloppen (anders is het bestand intussen veranderd). Boekingen moeten nadien nog kloppen (Test-Boeking).
+# Origineel -> archief\bewerkt\, elke wijziging -> logs\bewerkingen.log. Wijzigingsdatum van het bestand blijft dezelfde.
+function Save-BewerkWijzigingen([string]$pad, $wijzLijst) {
+  $naam = Split-Path $pad -Leaf; $acc = $naam -match '^ACC_'
+  $x = Read-EolXml $pad
+  $nodes = if ($acc) { @($x.SelectNodes('/eExact/Accounts/Account')) } else { @($x.SelectNodes('/eExact/GLTransactions/GLTransaction')) }
+  $log = @(); $geraakt = @{}
+  foreach ($w in @($wijzLijst)) {
+    $t = [int]$w.T; $l = [int]$w.L; $veld = "$($w.Veld)"
+    if ($t -lt 0 -or $t -ge $nodes.Count) { throw "Record $t bestaat niet (meer) in $naam." }
+    $node = $nodes[$t]
+    if ($acc) { $def = $script:BewerkVelden.ACC; $wie = "klant $(Get-Attr $node '@code')" }
+    elseif ($l -lt 0) { $def = $script:BewerkVelden.Kop; $wie = "boekstuk $(Get-Attr $node '@entry')" }
+    else {
+      $regels = @($node.SelectNodes('GLTransactionLine'))
+      if ($l -ge $regels.Count) { throw "Regel $l van boekstuk $(Get-Attr $node '@entry') bestaat niet (meer)." }
+      $wie = "boekstuk $(Get-Attr $node '@entry') lijn $(Get-Attr $regels[$l] '@line')"; $node = $regels[$l]; $def = $script:BewerkVelden.Regel
+    }
+    if (-not $def.Contains($veld)) { throw "Veld '$veld' mag niet aangepast worden." }
+    $nu = Get-BewerkWaarde $node $def[$veld]; $nieuw = "$($w.Nieuw)".Trim()
+    if ($script:BewerkBedragen -contains $veld) {
+      $gelijk = if ("$($w.Oud)".Trim() -or "$nu".Trim()) { (Get-Waarde $nu) -eq (Get-Waarde "$($w.Oud)") } else { $true }
+      if ($nieuw) { $d = [decimal]0; if (-not [decimal]::TryParse($nieuw, [Globalization.NumberStyles]::Number, $Inv, [ref]$d)) { throw "$wie, $($veld): '$nieuw' is geen geldig bedrag." }; $nieuw = Format-GdsBedrag $d $nu }
+    } else { $gelijk = "$nu".Trim() -eq "$($w.Oud)".Trim() }
+    if (-not $gelijk) { throw "$wie, $($veld): het bestand is intussen veranderd (nu '$("$nu".Trim())', verwacht '$("$($w.Oud)".Trim())'). Open het bestand opnieuw." }
+    Set-BewerkWaarde $node $def[$veld] $nieuw
+    $geraakt[$t] = $true
+    $log += "$wie | $($veld): '$("$nu".Trim())' -> '$nieuw'"
+  }
+  if (-not $acc) {
+    $prob = foreach ($t in ($geraakt.Keys | Sort-Object)) { $p = @(Test-Boeking (ConvertFrom-MutNode $nodes[$t])); if ($p.Count) { "boekstuk $(Get-Attr $nodes[$t] '@entry'): $($p -join '; ')" } }
+    if ($prob) { return [pscustomobject]@{ Ok = $false; Problemen = @($prob) } }
+  }
+  # bewaren: origineel naar archief\bewerkt, nieuw bestand via .tmp in dezelfde map
+  $bk = Join-Path $root 'archief\bewerkt'; New-Item -ItemType Directory -Force $bk | Out-Null
+  $kopie = Join-Path $bk "$([IO.Path]::GetFileNameWithoutExtension($naam))_$(Get-Date -Format 'yyyyMMdd_HHmmss')$([IO.Path]::GetExtension($naam))"
+  $info = Get-Item -LiteralPath $pad; $datum = $info.LastWriteTime
+  Copy-Item -LiteralPath $pad -Destination $kopie
+  $tmp = "$pad.tmp"
+  $set = New-Object Xml.XmlWriterSettings; $set.Indent = $true; $set.IndentChars = '    '; $set.Encoding = New-Object Text.UTF8Encoding($false)
+  $xw = [Xml.XmlWriter]::Create($tmp, $set); try { $x.Save($xw) } finally { $xw.Close() }
+  Move-Item -LiteralPath $tmp -Destination $pad -Force
+  (Get-Item -LiteralPath $pad).LastWriteTime = $datum
+  $wieDoet = "$env:USERDOMAIN\$env:USERNAME"; $stempel = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+  $regels = foreach ($r in $log) { "$stempel  $wieDoet  $naam  $r" }
+  Add-Content -Path (Join-Path $root 'logs\bewerkingen.log') -Value $regels -Encoding UTF8
+  foreach ($r in $log) { Write-Host "  aangepast: $r" }
+  [pscustomobject]@{ Ok = $true; Aantal = $log.Count; Origineel = $kopie }
 }
 
 # Controle van één boeking (zonder Exact). Geeft een lijst met problemen terug (leeg = OK).
@@ -850,7 +977,14 @@ try {
     $pad = Join-Path $bron (Split-Path $Toon -Leaf)
     if (-not (Test-Path -LiteralPath $pad)) { $pad = Join-Path (Join-Path $bron 'Proceeded') (Split-Path $Toon -Leaf) }
     if (-not (Test-Path -LiteralPath $pad)) { throw "Bestand niet gevonden: $Toon" }
-    if ((Split-Path $Toon -Leaf) -match '^ACC_') { Out-GuiJson ([pscustomobject]@{ Soort = 'ACC'; Klanten = @(Read-AccBestand $pad) }) }
+    if (($Bewerk -or $Wijzigingen) -and (Split-Path (Split-Path $pad) -Leaf) -eq 'Proceeded') { throw 'Dit bestand is al naar Exact gestuurd (map Proceeded) en kan niet meer aangepast worden.' }
+    if ($Wijzigingen) {
+      $wijzLijst = @(Get-Content -LiteralPath $Wijzigingen -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
+      Write-Host "Bestand aanpassen: $(Split-Path $pad -Leaf) ($($wijzLijst.Count) wijziging(en))"
+      Out-GuiJson (Save-BewerkWijzigingen $pad $wijzLijst)
+    }
+    elseif ($Bewerk) { Out-GuiJson (Get-BewerkInhoud $pad) }
+    elseif ((Split-Path $Toon -Leaf) -match '^ACC_') { Out-GuiJson ([pscustomobject]@{ Soort = 'ACC'; Klanten = @(Read-AccBestand $pad) }) }
     else {
       $b = foreach ($t in @(Read-MutBestand $pad)) {
         $kop = @($t.Regels | Where-Object { $_.Klant })[0]
@@ -881,7 +1015,7 @@ try {
     $vreemd = @(Get-EolBestanden $bron | Where-Object { $gekend -notcontains $_.Dealer } | ForEach-Object Bestand)
     if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer die niet in EolDealers staat, overgeslagen: $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
   }
-  $alleBestanden = if ($Paren.Count -and $bron -and (Test-Path -LiteralPath $bron)) { @(Get-EolBestanden $bron) } else { @() }
+  $alleBestanden = if (@($Paren).Count -and $bron -and (Test-Path -LiteralPath $bron)) { @(Get-EolBestanden $bron) } else { @() }
   foreach ($p in $Paren) {
     $Dealer = $p.Dealer; $Divisie = $p.Divisie
     if ($Meerdere) { $Voor = "$Dealer|"; $KdCache = Join-Path $root "archief\eol_kostendragers-$Divisie.txt" }
