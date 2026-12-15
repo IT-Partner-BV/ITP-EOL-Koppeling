@@ -699,19 +699,21 @@ function Add-Register([string]$soort, [string]$sleutel, [string]$id, [string]$be
 # ============================================================== Verwerken
 # Landcode zoals Exact ze wil: ISO 3166 met 2 letters (BE, FR, ...). Het DMS geeft soms 3 letters (FRA), een autocode (F, B, D)
 # of niets. Leeg of onbekend -> $null: dan wordt het land niet meegestuurd (Exact: "Ongeldige referentie: Land" + "Provincie").
-$script:LandIso3 = $null
-$script:LandAuto = @{ A = 'AT'; B = 'BE'; D = 'DE'; E = 'ES'; F = 'FR'; I = 'IT'; L = 'LU'; P = 'PT'; S = 'SE'; H = 'HU'; N = 'NO'; UK = 'GB'; EL = 'GR'; GR = 'GR'; CZ = 'CZ'; RO = 'RO'; PL = 'PL'; NL = 'NL'; CH = 'CH'; DK = 'DK'; IRL = 'IE'; FIN = 'FI'; GB = 'GB' }
+# FX = oude ISO-code "France métropolitaine" (DMS van Franse klanten), FXX idem in 3 letters.
+$script:LandIso2 = $null; $script:LandIso3 = $null
+$script:LandAuto = @{ A = 'AT'; B = 'BE'; D = 'DE'; E = 'ES'; F = 'FR'; FX = 'FR'; FXX = 'FR'; I = 'IT'; L = 'LU'; P = 'PT'; S = 'SE'; H = 'HU'; N = 'NO'; UK = 'GB'; EL = 'GR'; IRL = 'IE'; FIN = 'FI' }
 function Get-EolLand([string]$c) {
   $c = "$c".Trim().ToUpper(); if (-not $c) { return $null }
   if ($script:LandAuto.ContainsKey($c)) { return $script:LandAuto[$c] }
-  if ($c.Length -eq 2) { try { $null = New-Object Globalization.RegionInfo $c; return $c } catch { return $null } }
-  if ($c.Length -eq 3) {
-    if ($null -eq $script:LandIso3) {
-      $script:LandIso3 = @{}
-      foreach ($cu in [Globalization.CultureInfo]::GetCultures('SpecificCultures')) { try { $r = New-Object Globalization.RegionInfo $cu.Name; $script:LandIso3[$r.ThreeLetterISORegionName.ToUpper()] = $r.TwoLetterISORegionName.ToUpper() } catch {} }
+  if ($null -eq $script:LandIso2) {   # eenmalig: alle landen die Windows kent (zonder exceptions: die vervuilen het transcript)
+    $script:LandIso2 = @{}; $script:LandIso3 = @{}
+    foreach ($cu in [Globalization.CultureInfo]::GetCultures('SpecificCultures')) {
+      try { $r = New-Object Globalization.RegionInfo $cu.Name } catch { continue }
+      $script:LandIso2[$r.TwoLetterISORegionName.ToUpper()] = $true; $script:LandIso3[$r.ThreeLetterISORegionName.ToUpper()] = $r.TwoLetterISORegionName.ToUpper()
     }
-    return $script:LandIso3[$c]
   }
+  if ($c.Length -eq 2 -and $script:LandIso2.ContainsKey($c)) { return $c }
+  if ($c.Length -eq 3) { return $script:LandIso3[$c] }
   $null
 }
 function Get-AccountBody($a) {
