@@ -45,6 +45,12 @@ Vervangt het AIM-deel van de oude EOLtoGDS-tool. Enkel lezen in Exact, er wordt 
 - Sleutel per regel, zoals de oude tool: beginsaldo (type 10/328) en rekeningen 1-5 = `<rekening>XXXXXX`; 8xxxxx = `<rekening><kp|XXX><INI|CLA|CON|G/L>`; andere = `<rekening><kp|XXX>XXX` (kp = eerste 3 tekens van de kostenplaats).
 - Bestand (ANSI): `AA<BM> <MMJJ> ,<sleutellengte><munt>`, regels `<sleutel><bedrag 22 rechts, 1.234,56><teken - of spatie>`, `XX<BM> <MMJJ>`. Debet = positief.
 - Opdrachtregel: `.\eol_koppeling.ps1 -AimJaren -AimDivisie 123456` en `.\eol_koppeling.ps1 -Aim -AimDivisie 123456 -AimJaar 2026 -AimVan 1 -AimTot 9 [-AimPeriode 0326] [-AimMap D:\AIM]`
+## Kredietcontrole (Exact -> GDS) - Creditcheck.txt in test
+
+De knop "EOL to GDS" van de oude tool schreef `Creditcheck.txt` naar de credit-map op de GDS-share: per klant één regel van 50 tekens,
+code (rechts op 10) + kredietlimiet zonder decimalen (rechts op 20) + openstaand saldo `1234.56` (rechts op 20), ANSI, gesorteerd op code.
+Alle klanten met status C, ook zonder openstaande posten. `Export-Krediet` schrijft dat bestand nu **naast** de bestaande `CRE_*.XML`
+(met meerdere dealers: `Creditcheck_<dealer>.txt`). Welk formaat GDS echt inleest, moet nog bevestigd worden.
 ## Geheimen
 
 Nooit in deze repo. Client secret, Exact-tokens en share-wachtwoord staan DPAPI-versleuteld in `%APPDATA%\DmsAgent\<prefix>-eol.xml` / `<prefix>-share.xml` van de Windows-gebruiker op de server (enkel daar leesbaar). Instellingen die via het programma gewijzigd worden, gaan naar `eol_instellingen.psd1` naast `klant.psd1` (niet in git).

@@ -16,7 +16,7 @@
     te kijken of dat dagboek + boekstuknummer (zelfde jaar) al bestaat.
 
   Exact -> GDS (kredietcontrole, enkel als EolKredietMap ingevuld is, max. 1x per dag vanaf EolKredietUur):
-    openstaande posten (read/financial/ReceivablesList) + kredietlimiet per klant -> eExact-XML in EolKredietMap.
+    openstaande posten (read/financial/ReceivablesList) + kredietlimiet per klant -> eExact-XML in EolKredietMap. Daarnaast Creditcheck.txt (formaat van de oude tool, in test).
     LET OP: het formaat is afgeleid uit de oude tool en moet nog bevestigd worden door Volvo.
 
   Instellingen in ..\klant.psd1 (EolUrl, EolDivisie, EolClientId, EolRedirectUri, EolDealer, EolMap, EolKredietMap, EolKredietUur).
@@ -1037,6 +1037,31 @@ function Move-Verwerkt($f) {
 
 # ============================================================== Kredietcontrole (Exact -> GDS)
 # Formaat afgeleid uit de oude EOLVolvoTrucks-tool (eExact: Account + CreditLine + OutstandingItems). Te bevestigen door Volvo.
+# Creditcheck.txt = wat de oude tool echt schreef (knop "EOL to GDS", gedecompileerd + voorbeeldbestand uit 2010):
+#   per klant één regel van 50 tekens: code (rechts op 10) + kredietlimiet zonder decimalen (rechts op 20)
+#   + openstaand saldo met 2 decimalen, punt, geen duizendtal (rechts op 20). ANSI. Alle klanten met status C
+#   (ook zonder openstaande posten: saldo 0.00) + klanten met openstaande posten; gesorteerd op code.
+function Get-KredietTxt($posten, $klanten) {
+  $nfi = New-Object Globalization.NumberFormatInfo; $nfi.NumberDecimalSeparator = '.'; $nfi.NumberGroupSeparator = ''
+  $rij = @{}   # code -> @{ Limiet; Saldo }
+  foreach ($k in @($klanten)) {
+    if (-not $k -or "$($k.Status)" -ne 'C') { continue }
+    $c = "$($k.Code)".Trim(); if (-not $c) { continue }
+    $rij[$c] = @{ Limiet = [decimal]$(if ($k.CreditLineSales) { $k.CreditLineSales } else { 0 }); Saldo = [decimal]0 }
+  }
+  $perId = @{}; foreach ($k in @($klanten)) { if ($k) { $perId["$($k.ID)"] = $k } }
+  foreach ($p in @($posten)) {
+    if (-not $p) { continue }
+    $c = "$($p.AccountCode)".Trim(); if (-not $c) { continue }
+    if (-not $rij.ContainsKey($c)) { $k = $perId["$($p.AccountId)"]; $rij[$c] = @{ Limiet = [decimal]$(if ($k -and $k.CreditLineSales) { $k.CreditLineSales } else { 0 }); Saldo = [decimal]0 } }
+    $rij[$c].Saldo += [decimal]$p.Amount
+  }
+  , @(foreach ($c in @($rij.Keys | Sort-Object)) {
+    $nfi.NumberDecimalDigits = 0; $l = ([Math]::Round($rij[$c].Limiet, 0, [MidpointRounding]::AwayFromZero)).ToString('N', $nfi)
+    $nfi.NumberDecimalDigits = 2; $s = $rij[$c].Saldo.ToString('N', $nfi)
+    $c.PadLeft(10) + $l.PadLeft(20) + $s.PadLeft(20)
+  })
+}
 function Export-Krediet {
   $doelMap = "$($cfg.EolKredietMap)"; if (-not $doelMap) { Write-Host 'Kredietcontrole: EolKredietMap niet ingevuld, overgeslagen.'; return }
   $staat = Join-Path $root "archief\eol_krediet_laatste$(if ($Meerdere) { "-$Dealer" }).txt"
@@ -1074,9 +1099,19 @@ function Export-Krediet {
     }
   }
   $naam = "CRE_$(if ($Dealer -match '^\d+_\d+$') { $Dealer } else { "$($Dealer)_01" })_$(Get-Date -Format 'yyyyMMdd_HHmmss').XML"
-  if ($Proef) { $pad = Join-Path $root "werk\$naam"; $x.Save($pad); Write-Host "  (proef) $($posten.Count) posten van $(@($posten | Group-Object AccountId).Count) klanten -> $pad (niet naar GDS)"; return }
+  # daarnaast (in test, branch dev): Creditcheck.txt zoals de oude tool (knop "EOL to GDS"), zie Get-KredietTxt
+  $txtNaam = if ($Meerdere) { "Creditcheck_$Dealer.txt" } else { 'Creditcheck.txt' }
+  $txtRegels = Get-KredietTxt $posten @($klanten.Values)
+  $ansi = [Text.Encoding]::GetEncoding(1252)
+  if ($Proef) {
+    $pad = Join-Path $root "werk\$naam"; $x.Save($pad); Write-Host "  (proef) $($posten.Count) posten van $(@($posten | Group-Object AccountId).Count) klanten -> $pad (niet naar GDS)"
+    $p2 = Join-Path $root "werk\$txtNaam"; [IO.File]::WriteAllText($p2, (($txtRegels -join "`r`n") + "`r`n"), $ansi); Write-Host "  (proef) $($txtRegels.Count) klanten -> $p2 (niet naar GDS)"
+    return
+  }
   if (-not (Test-Path -LiteralPath $doelMap)) { New-Item -ItemType Directory $doelMap | Out-Null }
   $tmp = Join-Path $doelMap "$naam.tmp"; $x.Save($tmp); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $naam)
+  $tmp = Join-Path $doelMap "$txtNaam.tmp"; [IO.File]::WriteAllText($tmp, (($txtRegels -join "`r`n") + "`r`n"), $ansi); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $txtNaam) -Force
+  Write-Host "  $($txtRegels.Count) klanten -> $txtNaam (formaat oude tool)" -ForegroundColor Green
   Set-Content -Path $staat -Value (Get-Date -Format 'yyyy-MM-dd')
   Write-Host "  $($posten.Count) openstaande posten van $(@($posten | Group-Object AccountId).Count) klanten -> $naam" -ForegroundColor Green
 }
