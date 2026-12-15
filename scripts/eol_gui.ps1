@@ -465,8 +465,15 @@ $HoofdXaml = @'
         </Border>
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
-          <TextBlock Style="{StaticResource KaartTitel}" Text="2. Exact Online-app"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Uit het Exact App Center (apps.exactonline.com), bij de app van deze klant. De Redirect URI moet letter voor letter gelijk zijn aan die in het App Center."/>
+          <DockPanel>
+           <Button x:Name="btnHulpAppVraag" DockPanel.Dock="Right" Cursor="Hand" Width="26" Height="26" VerticalAlignment="Top" ToolTip="Hoe maak ik deze app aan in Exact?">
+            <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="b" Background="#EEF0F7" BorderBrush="#C9CFE3" BorderThickness="1" CornerRadius="13"><TextBlock Text="?" FontWeight="Bold" FontSize="14" Foreground="#1F2D6C" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+             <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#DCB53F"/><Setter TargetName="b" Property="BorderBrush" Value="#DCB53F"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+           </Button>
+           <TextBlock Style="{StaticResource KaartTitel}" Text="2. Exact Online-app"/>
+          </DockPanel>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Maak eenmalig een app aan in Exact Online (Import/Export &gt; App-registraties) en neem de Client ID en het Client secret hier over. De Redirect URI moet letter voor letter gelijk zijn aan die in Exact."/>
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,4"><Button x:Name="btnHulpApp" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE897;"/><TextBlock Text="Hoe maak ik deze app aan in Exact?"/></StackPanel></Button></StackPanel>
           <TextBlock Style="{StaticResource Lbl}" Text="Exact-omgeving"/><TextBox x:Name="txtEolUrl"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Client ID"/><TextBox x:Name="txtClientId"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Client secret"/><PasswordBox x:Name="pwdSecret"/>
@@ -1253,6 +1260,112 @@ function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSele
   }
   [void]$d.ShowDialog()
 }
+# Handleiding: scripts\hulp\<naam>.<taal>.md (NL = <naam>.md). Dezelfde bestanden staan leesbaar op GitHub.
+# Ondersteunt: # titel, ## kop, 1. stap, - opsomming (ingesprongen = bij de stap erboven), ![tekst](img/x.png), **vet**, `code`, [tekst](url).
+$HulpXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="860" Height="780" MinWidth="560" MinHeight="400" FontFamily="Segoe UI" Background="#F6F7FA" UseLayoutRounding="True" ShowInTaskbar="False">
+ <Window.Resources><!--STIJL--></Window.Resources>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="22,14">
+   <DockPanel>
+    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE897;" FontSize="18" Foreground="#DCB53F" VerticalAlignment="Center" Margin="0,0,12,0"/>
+    <TextBlock x:Name="titel" Foreground="White" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+   </DockPanel>
+  </Border>
+  <Border DockPanel.Dock="Top" Height="3"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#1F2D6C" Offset="0"/><GradientStop Color="#DCB53F" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+  <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E2E5EE" BorderThickness="0,1,0,0" Padding="22,12">
+   <DockPanel LastChildFill="False">
+    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12" Foreground="#5C6379" Text="Klik op een afbeelding om ze groot te openen."/>
+    <Button x:Name="sluit" DockPanel.Dock="Right" Style="{StaticResource Primair}" Margin="0" MinWidth="100" IsCancel="True" Content="Sluiten"/>
+    <Button x:Name="web" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="0,0,8,0" Content="Op GitHub openen"/>
+   </DockPanel>
+  </Border>
+  <ScrollViewer x:Name="scroll" VerticalScrollBarVisibility="Auto">
+   <Border Margin="22,18,22,22" Background="White" CornerRadius="8" BorderBrush="#E2E5EE" BorderThickness="1" Padding="26,20" MaxWidth="980">
+    <StackPanel x:Name="inhoud"/>
+   </Border>
+  </ScrollViewer>
+ </DockPanel>
+</Window>
+'@
+function New-HulpTekst([string]$tekst, [double]$grootte = 13.5, [string]$kleur = '#1B2137', [string]$gewicht = 'Normal') {
+  $tb = New-Object Windows.Controls.TextBlock
+  $tb.TextWrapping = 'Wrap'; $tb.FontSize = $grootte; $tb.Foreground = Get-Kwast $kleur; $tb.FontWeight = $gewicht; $tb.LineHeight = [Math]::Round($grootte * 1.5)
+  foreach ($m in [regex]::Matches($tekst, '\*\*(?<b>.+?)\*\*|`(?<c>[^`]+)`|\[(?<lt>[^\]]+)\]\((?<lu>[^)]+)\)|(?<t>[^*`\[]+|[*`\[])')) {
+    if ($m.Groups['b'].Success) { $r = New-Object Windows.Documents.Run $m.Groups['b'].Value; $r.FontWeight = 'SemiBold'; $tb.Inlines.Add($r) }
+    elseif ($m.Groups['c'].Success) {
+      $r = New-Object Windows.Documents.Run (' ' + $m.Groups['c'].Value + ' '); $r.FontFamily = 'Consolas'; $r.Background = Get-Kwast '#EEF0F7'; $r.Foreground = Get-Kwast '#1F2D6C'; $tb.Inlines.Add($r)
+    }
+    elseif ($m.Groups['lt'].Success) {
+      $h = New-Object Windows.Documents.Hyperlink (New-Object Windows.Documents.Run $m.Groups['lt'].Value)
+      $h.NavigateUri = New-Object Uri $m.Groups['lu'].Value; $h.Foreground = Get-Kwast '#1F5FBF'
+      $h.Add_RequestNavigate({ param($s, $e) try { Start-Process $e.Uri.AbsoluteUri } catch {} })
+      $tb.Inlines.Add($h)
+    }
+    else { $tb.Inlines.Add((New-Object Windows.Documents.Run $m.Groups['t'].Value)) }
+  }
+  $tb
+}
+function New-HulpAfbeelding([string]$pad, [string]$alt) {
+  $bi = New-Object Windows.Media.Imaging.BitmapImage; $bi.BeginInit(); $bi.CacheOption = 'OnLoad'; $bi.UriSource = New-Object Uri $pad; $bi.EndInit()
+  $img = New-Object Windows.Controls.Image; $img.Source = $bi; $img.Stretch = 'Uniform'; $img.MaxWidth = $bi.PixelWidth; $img.HorizontalAlignment = 'Left'
+  [Windows.Media.RenderOptions]::SetBitmapScalingMode($img, 'HighQuality'); $img.ToolTip = $alt
+  $b = New-Object Windows.Controls.Border; $b.Child = $img; $b.BorderBrush = Get-Kwast '#D5DAEA'; $b.BorderThickness = '1'; $b.CornerRadius = '4'; $b.Padding = '2'
+  $b.Margin = '0,8,0,12'; $b.HorizontalAlignment = 'Left'; $b.Cursor = 'Hand'; $b.Tag = $pad
+  $b.Add_MouseLeftButtonUp({ try { Start-Process $this.Tag } catch {} })
+  $b
+}
+function Show-Handleiding([string]$Naam = 'exact-app') {
+  $map = Join-Path $Scripts 'hulp'
+  $pad = Join-Path $map "$Naam.$($script:Taal).md"
+  if ($script:Taal -eq 'nl' -or -not (Test-Path -LiteralPath $pad)) { $pad = Join-Path $map "$Naam.md" }
+  if (-not (Test-Path -LiteralPath $pad)) { Show-Melding "$(T 'Handleiding niet gevonden.')`n`n$pad" 'Handleiding' 'Warning'; return }
+  $d = New-Venster $HulpXaml; $inh = $d.FindName('inhoud')
+  if ($W -and $W.IsLoaded) { $d.Owner = $W; $d.WindowStartupLocation = 'CenterOwner' } else { $d.WindowStartupLocation = 'CenterScreen' }
+  $ico = Join-Path $Scripts 'eol.ico'; if (Test-Path $ico) { try { $d.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) } catch {} }
+  $stap = $null   # StackPanel van de huidige genummerde stap: ingesprongen regels en afbeeldingen komen daarin
+  foreach ($regel in [IO.File]::ReadAllLines($pad, [Text.Encoding]::UTF8)) {
+    $tekst = $regel.Trim(); $ingesprongen = $regel -match '^\s+\S'
+    if (-not $tekst) { continue }
+    $doel = if ($stap -and ($ingesprongen -or $tekst -match '^!\[')) { $stap } else { $stap = $null; $inh }
+    if ($tekst -match '^!\[(?<alt>[^\]]*)\]\((?<src>[^)]+)\)$') {
+      $f = Join-Path $map ($Matches.src -replace '/', '\')
+      if (Test-Path -LiteralPath $f) { [void]$doel.Children.Add((New-HulpAfbeelding $f $Matches.alt)) }
+    }
+    elseif ($tekst -match '^# (.+)') { $d.FindName('titel').Text = $Matches[1]; $d.Title = $Matches[1] }
+    elseif ($tekst -match '^## (.+)') {
+      $k = New-HulpTekst $Matches[1] 16 '#1F2D6C' 'SemiBold'; $k.Margin = '0,14,0,8'; [void]$inh.Children.Add($k)
+      $lijn = New-Object Windows.Controls.Border; $lijn.Height = 2; $lijn.Width = 48; $lijn.HorizontalAlignment = 'Left'; $lijn.Background = Get-Kwast '#DCB53F'; $lijn.Margin = '0,-4,0,10'
+      [void]$inh.Children.Add($lijn)
+    }
+    elseif (-not $ingesprongen -and $tekst -match '^(\d+)\.\s+(.+)') {
+      $rij = New-Object Windows.Controls.DockPanel; $rij.Margin = '0,4,0,8'
+      $bol = New-Object Windows.Controls.Border; $bol.Width = 26; $bol.Height = 26; $bol.CornerRadius = '13'; $bol.Background = Get-Kwast '#1F2D6C'; $bol.VerticalAlignment = 'Top'; $bol.Margin = '0,0,12,0'
+      $nr = New-Object Windows.Controls.TextBlock; $nr.Text = $Matches[1]; $nr.Foreground = Get-Kwast '#DCB53F'; $nr.FontWeight = 'Bold'; $nr.HorizontalAlignment = 'Center'; $nr.VerticalAlignment = 'Center'
+      $bol.Child = $nr; [Windows.Controls.DockPanel]::SetDock($bol, 'Left'); [void]$rij.Children.Add($bol)
+      $stap = New-Object Windows.Controls.StackPanel; $t = New-HulpTekst $Matches[2]; $t.Margin = '0,3,0,0'; [void]$stap.Children.Add($t)
+      [void]$rij.Children.Add($stap); [void]$inh.Children.Add($rij)
+    }
+    elseif ($tekst -match '^[-*]\s+(.+)') {
+      $rij = New-Object Windows.Controls.DockPanel; $rij.Margin = '0,2,0,4'
+      $p = New-Object Windows.Controls.TextBlock; $p.Text = [string][char]0x2022; $p.Foreground = Get-Kwast '#DCB53F'; $p.FontSize = 15; $p.Margin = '2,0,10,0'
+      [Windows.Controls.DockPanel]::SetDock($p, 'Left'); [void]$rij.Children.Add($p); [void]$rij.Children.Add((New-HulpTekst $Matches[1])); [void]$doel.Children.Add($rij)
+    }
+    else { $t = New-HulpTekst $tekst; $t.Margin = '0,0,0,10'; [void]$doel.Children.Add($t) }
+  }
+  $rel = $pad.Substring($Scripts.Length).TrimStart('\') -replace '\\', '/'
+  $d.FindName('web').Add_Click({ try { Start-Process "https://github.com/IT-Partner-BV/ITP-EOL-Koppeling/blob/main/scripts/$rel" } catch {} }.GetNewClosure())
+  $d.FindName('sluit').Add_Click({ $d.Close() }.GetNewClosure())
+  if ($Schermafdruk) {   # testmodus: hele inhoud als PNG
+    $d.Owner = $null; $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.SizeToContent = 'Height'; $d.ShowActivated = $false; $d.Show(); $d.UpdateLayout()
+    $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
+    $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $fs = [IO.File]::Create($Schermafdruk.Replace('.png', '-hulp.png')); $enc.Save($fs); $fs.Close(); $d.Close(); return
+  }
+  [void]$d.ShowDialog()
+}
 function Show-Inhoud {
   $r = $C.dgBestanden.SelectedItem
   if (-not $r) { $r = @($script:Rijen | Where-Object { $_.Kies }) | Select-Object -First 1 }
@@ -1710,6 +1823,8 @@ $C.btnBewaar.Add_Click({ Invoke-Veilig {
   # opgehaalde bestanden opnieuw inlezen, zodat 'Dealer niet ingesteld' meteen verdwijnt
   if ($script:Rijen.Count -and -not $script:Proc) { Get-Bestanden }
 } })
+$C.btnHulpApp.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-app' } })
+$C.btnHulpAppVraag.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-app' } })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
 $C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
 $C.btnKoppel.Add_Click({ Invoke-Veilig { Invoke-Koppelen } })
@@ -1792,6 +1907,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
     $uit = foreach ($k in 'Ja', 'Nee', 'Esc') { $script:DlgKlik = $k; "$k=$(Show-Dialoog -Kop 'Test' -Tekst 'klik' -Ja 'Ja' -Nee 'Nee')" }
     $script:DlgKlik = 'Ja'; $uit += "Confirm-Vraag=$(Confirm-Vraag "Vraag?`n`nUitleg")"; $script:DlgKlik = $null

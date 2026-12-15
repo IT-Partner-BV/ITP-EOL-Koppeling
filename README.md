@@ -9,6 +9,12 @@ Vervangt de EOLVolvoTrucks-tool van Exact (die verdwijnt). Leest de GDS-bestande
 
 Elke dealer (dealernummer in de bestandsnaam) boekt in zijn eigen Exact-administratie.
 
+## Handleidingen
+
+- **[Exact Online: app registreren voor de koppeling](scripts/hulp/exact-app.md)** (eenmalig per klant): [Nederlands](scripts/hulp/exact-app.md) · [Français](scripts/hulp/exact-app.fr.md) · [English](scripts/hulp/exact-app.en.md)
+
+Dezelfde handleiding opent in het programma via **Instellingen > 2. Exact Online-app > ?** (in de taal van het programma).
+
 ## Inhoud
 
 | Pad | Wat |
@@ -22,6 +28,7 @@ Elke dealer (dealernummer in de bestandsnaam) boekt in zijn eigen Exact-administ
 | `scripts/maak_taak_eol.ps1` | Geplande taak |
 | `scripts/zet_sharewachtwoord.ps1` | Share-wachtwoord zonder GUI |
 | `scripts/eol_update.ps1` | Werkt een installatie bij naar een nieuwe versie (gestart vanuit het programma) |
+| `scripts/hulp/` | Handleidingen in Markdown (`<naam>.md` = NL, `<naam>.fr.md`, `<naam>.en.md`) + afbeeldingen in `img/`. Het programma toont ze opgemaakt; geen klantnamen in schermafbeeldingen (repo is publiek) |
 | `scripts/versie.txt` | Versienummer van deze versie |
 | `bouw_pakket.ps1` | Maakt het eerste installatiepakket voor een klant (met zijn `klant.psd1`) |
 | `publiceer_release.ps1` | Publiceert een nieuwe versie als GitHub-release |

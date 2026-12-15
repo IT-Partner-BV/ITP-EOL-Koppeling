@@ -19,7 +19,7 @@ $naam = "$($cfg.Klant -replace '\W', '')EOL"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "eolpakket-$PID"; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 $map = Join-Path $tmp $naam
 New-Item -ItemType Directory -Force "$map\scripts" | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'scripts\*') "$map\scripts\"
+Copy-Item (Join-Path $PSScriptRoot 'scripts\*') "$map\scripts\" -Recurse
 Copy-Item $cfgPad, (Join-Path $PSScriptRoot 'Installeer.cmd') $map
 $dist = Join-Path $PSScriptRoot 'dist'; New-Item -ItemType Directory -Force $dist | Out-Null
 $versie = (Get-Content (Join-Path $PSScriptRoot 'scripts\versie.txt') -TotalCount 1).Trim()
