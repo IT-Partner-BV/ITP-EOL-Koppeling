@@ -2,7 +2,7 @@
 
 Vervangt de EOLVolvoTrucks-tool van Exact (die verdwijnt). Leest de GDS-bestanden die Volvo per dealer op de share zet en boekt ze via de **Exact Online REST API**:
 
-- `ACC_<dealer>_*.XML` → klanten (`crm/Accounts`, aanmaken of bijwerken op code)
+- `ACC_<dealer>_*.XML` → klanten (`crm/Accounts`, aanmaken of bijwerken op code), na de verwerking toont het programma welke klanten echt **nieuw** aangemaakt zijn in Exact (lijst bekijken, afdrukken, in de mail)
 - `MUT_<dealer>_*.XML` → boekingen: type 20/21 verkoop (`salesentry/SalesEntries`), type 90 memoriaal (`generaljournalentry/GeneralJournalEntries`)
 - geslaagd bestand → `Proceeded`; bestand met fouten blijft staan (dubbel boeken kan niet: register + opzoeking in Exact)
 - optioneel: kredietcontrole Exact → GDS
