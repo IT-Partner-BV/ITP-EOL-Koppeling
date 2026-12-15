@@ -2376,6 +2376,9 @@ Show-Instellingen
 Update-Status
 Update-Teller
 $C.lblVersie.Text = T 'Versie {0}' $script:Versie
+# git-checkout van een andere branch dan main (bv. dev): duidelijk tonen, zodat ze niet verward wordt met de echte installatie
+$gitKop = Join-Path $Root '.git\HEAD'
+if (Test-Path $gitKop) { $tak = ((Get-Content $gitKop -Raw) -replace '^ref: refs/heads/', '').Trim(); if ($tak -and $tak -ne 'main' -and $tak.Length -lt 40) { $C.lblVersie.Text += "  ·  $($tak.ToUpper())"; $W.Title += " ($($tak.ToUpper()))" } }
 if ($Tab) { $C.tabs.SelectedIndex = [int]$Tab }
 
 if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophalen / proef, PNG bewaren, sluiten
