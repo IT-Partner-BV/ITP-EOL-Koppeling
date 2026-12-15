@@ -591,7 +591,10 @@ $DetailXaml = @'
  <Window.Resources><!--STIJL--></Window.Resources>
  <DockPanel>
   <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="20,12">
-   <StackPanel><TextBlock x:Name="t1" Foreground="White" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="t2" Foreground="#C9CFE6" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+   <DockPanel>
+    <Button x:Name="btnAfdruk" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Volledige inhoud afdrukken (of als PDF bewaren via Microsoft Print to PDF)"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE749;"/><TextBlock Text="Afdrukken"/></StackPanel></Button>
+    <StackPanel><TextBlock x:Name="t1" Foreground="White" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="t2" Foreground="#C9CFE6" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+   </DockPanel>
   </Border>
   <Border DockPanel.Dock="Top" Height="3" Background="#1F2D6C"/>
   <Grid Margin="16">
@@ -1239,9 +1242,13 @@ function ConvertTo-Tabel($rijen, [string[]]$kolommen) {
   }
   , $dt
 }
-function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSelectie, [switch]$Tekst, [switch]$Enkel) {
+function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSelectie, [switch]$Tekst, [switch]$Enkel, [scriptblock]$Afdruk) {
   $d = New-Venster $DetailXaml; $d.Owner = $W; $d.Title = $titel
   $g1 = $d.FindName('g1'); $g2 = $d.FindName('g2'); $tx = $d.FindName('tx')
+  if ($Afdruk) {   # $Afdruk geeft een FlowDocument terug
+    $script:DetailAfdruk = $Afdruk; $script:DetailTitel = $titel; $ba = $d.FindName('btnAfdruk'); $ba.Visibility = 'Visible'
+    $ba.Add_Click({ Invoke-Veilig { Invoke-Afdrukken (& $script:DetailAfdruk) $script:DetailTitel } })
+  }
   $d.FindName('t1').Text = $titel; $d.FindName('t2').Text = $sub
   $g1.ItemsSource = $tabel1.DefaultView
   if ($Enkel) { $d.FindName('rOnder').Height = '0'; $d.FindName('rTussen').Height = '0'; $d.FindName('onder').Visibility = 'Collapsed' }
@@ -1253,6 +1260,7 @@ function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSele
     if ($tabel1.Rows.Count) { $g1.SelectedIndex = 0 }
   }
   if ($Schermafdruk) {   # testmodus
+    if ($Afdruk -and $env:EOL_GUI_TEST -match 'afdruk') { Invoke-Afdrukken (& $Afdruk) $titel }
     $d.Owner = $null; $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.Show(); $d.UpdateLayout(); $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
     $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
     $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
@@ -1366,6 +1374,123 @@ function Show-Handleiding([string]$Naam = 'exact-app') {
   }
   [void]$d.ShowDialog()
 }
+# ================================================================= afdrukken
+# FlowDocument opbouwen (titel + tabellen), afdrukken via de gewone printerkeuze (liggend), met per pagina een voettekst
+# "bestand ... Pagina x van y". Microsoft Print to PDF = als PDF bewaren.
+function Initialize-AfdrukType {
+  if ('EolVoetPaginator' -as [type]) { return }
+  Add-Type -AssemblyName ReachFramework, System.Printing
+  $refs = @([Windows.Window].Assembly.Location, [Windows.Media.Visual].Assembly.Location, [Windows.Threading.Dispatcher].Assembly.Location, [System.Xaml.XamlReader].Assembly.Location)
+  Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+using System; using System.Globalization; using System.Windows; using System.Windows.Documents; using System.Windows.Media;
+public class EolVoetPaginator : DocumentPaginator {
+  private readonly DocumentPaginator p; private readonly string links; private readonly string paginaFmt; private readonly double marge;
+  public EolVoetPaginator(DocumentPaginator p, string links, string paginaFmt, double marge) {
+    this.p = p; this.links = links; this.paginaFmt = paginaFmt; this.marge = marge; p.ComputePageCount(); }
+  public override DocumentPage GetPage(int n) {
+    DocumentPage pg = p.GetPage(n);
+    ContainerVisual cv = new ContainerVisual(); cv.Children.Add(pg.Visual);
+    DrawingVisual dv = new DrawingVisual(); Typeface tf = new Typeface("Segoe UI");
+    using (DrawingContext dc = dv.RenderOpen()) {
+      double y = pg.Size.Height - marge * 0.6;
+      dc.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(0xDC, 0xB5, 0x3F)), 1), new Point(marge, y - 4), new Point(pg.Size.Width - marge, y - 4));
+      FormattedText a = new FormattedText(links, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 9, Brushes.Gray, 1.0);
+      FormattedText b = new FormattedText(string.Format(paginaFmt, n + 1, p.PageCount), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 9, Brushes.Gray, 1.0);
+      dc.DrawText(a, new Point(marge, y)); dc.DrawText(b, new Point(pg.Size.Width - marge - b.Width, y));
+    }
+    cv.Children.Add(dv);
+    return new DocumentPage(cv, pg.Size, pg.BleedBox, pg.ContentBox);
+  }
+  public override bool IsPageCountValid { get { return p.IsPageCountValid; } }
+  public override int PageCount { get { return p.PageCount; } }
+  public override Size PageSize { get { return p.PageSize; } set { p.PageSize = value; } }
+  public override IDocumentPaginatorSource Source { get { return p.Source; } }
+}
+'@
+}
+function New-AfdrukDoc([string]$titel, [string[]]$regels) {
+  $doc = New-Object Windows.Documents.FlowDocument; $doc.FontFamily = 'Segoe UI'; $doc.FontSize = 10; $doc.Foreground = Get-Kwast '#1B2137'
+  $p = New-Object Windows.Documents.Paragraph (New-Object Windows.Documents.Run $titel); $p.FontSize = 16; $p.FontWeight = 'SemiBold'; $p.Foreground = Get-Kwast '#1F2D6C'; $p.Margin = '0,0,0,2'
+  $doc.Blocks.Add($p)
+  foreach ($r in @($regels) + @(T 'Afgedrukt op {0}' (Get-Date).ToString('dd-MM-yyyy HH:mm'))) {
+    $p = New-Object Windows.Documents.Paragraph (New-Object Windows.Documents.Run $r); $p.FontSize = 10; $p.Foreground = Get-Kwast '#5C6379'; $p.Margin = '0'; $doc.Blocks.Add($p)
+  }
+  $p = New-Object Windows.Documents.Paragraph; $p.Margin = '0,6,0,8'; $p.BorderBrush = Get-Kwast '#DCB53F'; $p.BorderThickness = '0,0,0,1.5'; $doc.Blocks.Add($p)
+  $doc
+}
+# $kol = @(@('Kop', relatieve breedte, rechts uitlijnen), ...); $rijen = @(@('waarde', ...), ...)
+function Add-AfdrukTabel($doc, $kol, $rijen, [string]$kopKleur = '#EEF0F7') {
+  $t = New-Object Windows.Documents.Table; $t.CellSpacing = 0; $t.Margin = '0,0,0,10'; $t.BorderBrush = Get-Kwast '#D5DAEA'; $t.BorderThickness = '0.5'
+  foreach ($k in $kol) { $c = New-Object Windows.Documents.TableColumn; $c.Width = New-Object Windows.GridLength ([double]$k[1]), 'Star'; $t.Columns.Add($c) }
+  $grp = New-Object Windows.Documents.TableRowGroup; $t.RowGroups.Add($grp)
+  $nieuweRij = {
+    param($waarden, [bool]$kop, [bool]$even)
+    $rij = New-Object Windows.Documents.TableRow
+    if ($kop) { $rij.Background = Get-Kwast $kopKleur; $rij.FontWeight = 'SemiBold' } elseif ($even) { $rij.Background = Get-Kwast '#F8F9FC' }
+    for ($i = 0; $i -lt $kol.Count; $i++) {
+      $p = New-Object Windows.Documents.Paragraph (New-Object Windows.Documents.Run "$(@($waarden)[$i])"); $p.Margin = '0'
+      if ($kol[$i][2]) { $p.TextAlignment = 'Right' }
+      $cel = New-Object Windows.Documents.TableCell $p; $cel.Padding = '4,2,4,2'; $cel.BorderBrush = Get-Kwast '#E2E5EE'; $cel.BorderThickness = '0,0,0,0.5'
+      $rij.Cells.Add($cel)
+    }
+    $grp.Rows.Add($rij)
+  }
+  & $nieuweRij @($kol | ForEach-Object { $_[0] }) $true $false
+  $n = 0; foreach ($r in $rijen) { $n++; & $nieuweRij $r $false ($n % 2 -eq 0) }
+  $doc.Blocks.Add($t)
+}
+function Format-AfdrukBedrag($v) { if ("$v" -eq '') { '' } else { try { ([decimal]$v).ToString('N2', $NL) } catch { "$v" } } }
+function Invoke-Afdrukken($doc, [string]$naam) {
+  Initialize-AfdrukType
+  $marge = 40
+  if ($env:EOL_GUI_TEST -match 'afdruk') {   # testmodus: A4 liggend, eerste 2 pagina's als PNG
+    $b = 1123; $h = 794
+  } else {
+    $pd = New-Object Windows.Controls.PrintDialog; $pd.UserPageRangeEnabled = $true
+    try { $pd.PrintTicket.PageOrientation = [System.Printing.PageOrientation]::Landscape } catch {}
+    if (-not $pd.ShowDialog()) { return }
+    $b = $pd.PrintableAreaWidth; $h = $pd.PrintableAreaHeight
+  }
+  $doc.PageWidth = $b; $doc.PageHeight = $h; $doc.ColumnWidth = $b; $doc.PagePadding = New-Object Windows.Thickness $marge, $marge, $marge, ($marge + 14)
+  $pag = New-Object EolVoetPaginator (([Windows.Documents.IDocumentPaginatorSource]$doc).DocumentPaginator), $naam, (T 'Pagina {0} van {1}'), $marge
+  if ($env:EOL_GUI_TEST -match 'afdruk') {
+    for ($i = 0; $i -lt [Math]::Min(2, $pag.PageCount); $i++) {
+      $v = $pag.GetPage($i).Visual; $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap($b, $h, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+      $wit = New-Object Windows.Media.DrawingVisual; $dc = $wit.RenderOpen(); $dc.DrawRectangle([Windows.Media.Brushes]::White, $null, (New-Object Windows.Rect 0, 0, $b, $h)); $dc.Close(); $bmp.Render($wit); $bmp.Render($v)
+      $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+      $fs = [IO.File]::Create(($Schermafdruk -replace '\.png$', "-afdruk$($i + 1).png")); $enc.Save($fs); $fs.Close()
+    }
+    [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-afdruk.txt'), "paginas=$($pag.PageCount)")
+    return
+  }
+  $pd.PrintDocument($pag, $naam)
+}
+function New-InhoudAfdruk {
+  $r = $script:ToonRij
+  $kop = @((T 'Dealer {0}, administratie {1}' $r.Dealer $r.Administratie))
+  if ($script:ToonSoort -eq 'ACC') {
+    $doc = New-AfdrukDoc "$(T 'Klanten (ACC)'): $($r.Bestand)" ($kop + @(T '{0} klant(en)' @($script:ToonKlanten).Count))
+    $rijen = foreach ($k in $script:ToonKlanten) {
+      $adres = (@($k.AddressLine1, $k.AddressLine2) | Where-Object { "$_".Trim() }) -join ', '   # apart: de komma gaat voor -join
+      , @($k.Code, $k.Name, $adres, $k.Postcode, $k.City, $k.Country, $k.VATNumber, $k.PaymentConditionSales, $k.Language, $k.Phone)
+    }
+    Add-AfdrukTabel $doc @(@((T 'Code'), 0.8), @((T 'Naam'), 2.4), @((T 'Adres'), 2.6), @((T 'Postcode'), 0.8), @((T 'Gemeente'), 1.5), @((T 'Land'), 0.5), @((T 'Btw-nummer'), 1.4), @((T 'Betaalconditie'), 0.9), @((T 'Taal'), 0.6), @((T 'Telefoon'), 1.2)) $rijen
+    return $doc
+  }
+  $fout = @($script:ToonBoekingen | Where-Object { $_.Controle }).Count
+  $doc = New-AfdrukDoc "$(T 'Boekingen (MUT)'): $($r.Bestand)" ($kop + @((T '{0} boeking(en)' $script:ToonBoekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Bedragen zoals in GDS: debet positief.')))
+  foreach ($b in $script:ToonBoekingen) {
+    $p = New-Object Windows.Documents.Paragraph; $p.Margin = '0,6,0,3'; $p.KeepWithNext = $true
+    $kopTekst = New-Object Windows.Documents.Run "$(T 'Boekstuk') $($b.Boekstuk)"; $kopTekst.FontWeight = 'SemiBold'; $kopTekst.FontSize = 11; $kopTekst.Foreground = Get-Kwast '#1F2D6C'; $p.Inlines.Add($kopTekst)
+    $delen = @((T $b.Soort), "$(T 'Dagboek') $($b.Dagboek)", $b.Datum, $(if ("$($b.Klant)".Trim()) { "$(T 'Klant') $($b.Klant)" }), $b.Omschrijving, "$(T 'Bedrag') $(Format-AfdrukBedrag $b.Bedrag)") | Where-Object { "$_".Trim() }
+    $p.Inlines.Add((New-Object Windows.Documents.Run ('   ' + ($delen -join '  ·  '))))
+    if ($b.Controle) { $l = New-Object Windows.Documents.Run "   $(T 'LET OP:') $($b.Controle)"; $l.Foreground = Get-Kwast $Rood; $l.FontWeight = 'SemiBold'; $p.Inlines.Add($l) }
+    $doc.Blocks.Add($p)
+    $rijen = foreach ($l in @($b.Regels)) { , @($l.Lijn, $l.GL, $l.Omschrijving, $l.Klant, $l.Kostenplaats, $l.Kostendrager, $l.Btw, (Format-AfdrukBedrag $l.Bedrag), (Format-AfdrukBedrag $l.BtwBedrag)) }
+    Add-AfdrukTabel $doc @(@((T 'Lijn'), 0.5), @((T 'GL'), 0.9), @((T 'Omschrijving'), 3.2), @((T 'Klant'), 0.9), @((T 'Kostenplaats'), 1), @((T 'Kostendrager'), 1.1), @((T 'Btw'), 0.6), @((T 'Bedrag'), 1.1, $true), @((T 'BtwBedrag'), 1.1, $true)) $rijen
+  }
+  $doc
+}
 function Show-Inhoud {
   $r = $C.dgBestanden.SelectedItem
   if (-not $r) { $r = @($script:Rijen | Where-Object { $_.Kies }) | Select-Object -First 1 }
@@ -1375,10 +1500,11 @@ function Show-Inhoud {
     param($json, $code, $err)
     $j = $json | Select-Object -Last 1
     if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { Convert-EolTekst $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
-    $r = $script:ToonRij
+    $r = $script:ToonRij; $script:ToonSoort = $j.Soort
     if ($j.Soort -eq 'ACC') {
+      $script:ToonKlanten = @($j.Klanten)
       $t = ConvertTo-Tabel $j.Klanten @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
-      Show-Detail $r.Bestand (T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.' $r.Dealer $r.Administratie @($j.Klanten).Count) $t -Enkel
+      Show-Detail $r.Bestand (T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.' $r.Dealer $r.Administratie @($j.Klanten).Count) $t -Enkel -Afdruk { New-InhoudAfdruk }
     } else {
       $script:ToonBoekingen = @($j.Boekingen)
       $rij = foreach ($b in $script:ToonBoekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = (T $b.Soort); Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "$(T 'LET OP:') $($b.Controle)" } else { 'OK' }) } }
@@ -1387,7 +1513,7 @@ function Show-Inhoud {
       Show-Detail $r.Bestand ((T 'Boekingen (MUT) - dealer {0}, administratie {1} - {2} boeking(en)' $r.Dealer $r.Administratie $script:ToonBoekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief).')) $t {
         param($i, $g2, $tx)
         $g2.ItemsSource = (ConvertTo-Tabel $script:ToonBoekingen[$i].Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView
-      }
+      } -Afdruk { New-InhoudAfdruk }
     }
   } (T 'Inhoud van {0} lezen' $r.Bestand)
 }
@@ -1905,6 +2031,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
