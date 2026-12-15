@@ -417,6 +417,14 @@ $HoofdXaml = @'
          <Button x:Name="btnKopieer" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" ToolTip="Resultaat en fouten kopiëren, om te plakken in een mail of ticket"><StackPanel Orientation="Horizontal"><TextBlock x:Name="icoKopieer" Style="{StaticResource Ico}" Text="&#xE8C8;"/><TextBlock x:Name="lblKopieer" Text="Kopiëren"/></StackPanel></Button>
         </WrapPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
+         <StackPanel>
+         <Border x:Name="pnlNieuw" BorderBrush="#17683F" BorderThickness="4,0,0,0" Background="#E7F4EC" CornerRadius="3" Padding="12,8" Margin="12,10,12,0" Visibility="Collapsed">
+          <StackPanel>
+           <TextBlock x:Name="txtNieuw" FontWeight="SemiBold" Foreground="#17683F" TextWrapping="Wrap"/>
+           <TextBlock x:Name="txtNieuwLijst" Foreground="#1B2137" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+           <Button x:Name="btnNieuwBekijk" Style="{StaticResource Knop}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Klanten bekijken"/>
+          </StackPanel>
+         </Border>
          <ItemsControl x:Name="lstFouten" Margin="12,10,12,0">
           <ItemsControl.ItemTemplate><DataTemplate>
            <Border BorderBrush="#B3261E" BorderThickness="4,0,0,0" Background="#FDECEB" CornerRadius="3" Padding="12,8" Margin="0,0,0,8">
@@ -429,6 +437,7 @@ $HoofdXaml = @'
            </Border>
           </DataTemplate></ItemsControl.ItemTemplate>
          </ItemsControl>
+         </StackPanel>
         </ScrollViewer>
        </DockPanel>
       </Border>
@@ -1120,7 +1129,7 @@ function Start-Verwerking([switch]$Proef) {
       -Ja 'Verwerken' -Nee 'Annuleren' -GeenStandaard
     if (-not $ok) { return }
   }
-  $C.lstFouten.ItemsSource = $null; $C.btnMail.IsEnabled = $false; $C.btnProefBekijk.IsEnabled = $false; $C.btnKopieer.IsEnabled = $false
+  $C.lstFouten.ItemsSource = $null; $C.btnMail.IsEnabled = $false; $C.btnProefBekijk.IsEnabled = $false; $C.btnKopieer.IsEnabled = $false; $C.pnlNieuw.Visibility = 'Collapsed'
   Set-Resultaat '#EEF0F7' '#5C6379' $(if ($Proef) { T 'Proef bezig: er wordt niets gewijzigd in Exact ...' } else { T 'Bezig met verwerken ...' })
   foreach ($r in $k) { $r.Status = T 'Wacht ...'; $r.StatusKleur = $Grijs }
   $namen = ($k | ForEach-Object Bestand) -join ';'
@@ -1148,6 +1157,7 @@ function Show-Resultaat($res, $code, $err) {
     $fouten.Add($o)
   }
   $C.lstFouten.ItemsSource = $fouten
+  Show-NieuweKlanten $res $proef
   # status per bestand
   $perBestand = @{}; if ($res) { foreach ($b in @($res.Bestanden)) { $perBestand[$b.Bestand] = $b } }
   foreach ($r in @($script:Rijen | Where-Object { $script:LaatsteRun.Bestanden -contains $_.Bestand })) {
@@ -1193,6 +1203,13 @@ function New-ResultaatHtml($r) {
     "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top;color:#8C1D17'>$((ConvertTo-Html $f.Melding) -replace "`r?`n", '<br>')</td>" +
     "<td style='padding:8px 10px;border-bottom:1px solid #E2E5EE;vertical-align:top'>$(ConvertTo-Html $f.Uitleg)</td></tr>"
   }
+  $nieuw = @(Get-NieuweKlanten $r.Res)
+  $nieuwHtml = if ($nieuw.Count) {
+    $nr = foreach ($k in $nieuw) { "<tr>" + ((@($k.Code, $k.Naam, "$($k.Postcode) $($k.Gemeente)".Trim(), $k.Land, $k.Btw) | ForEach-Object { "<td style='padding:6px 10px;border-bottom:1px solid #E2E5EE'>$(ConvertTo-Html $_)</td>" }) -join '') + "</tr>" }
+    "<div style='font-size:14px;font-weight:600;color:#17683F;margin:4px 0 6px 0'>$(ConvertTo-Html (T '{0} nieuwe klant(en) aangemaakt in Exact' $nieuw.Count))</div>" +
+    "<table cellspacing='0' style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:14px'><tr style='background:#E7F4EC;color:#5C6379;text-align:left'>" +
+    ((@('Klant', 'Naam', 'Gemeente', 'Land', 'Btw') | ForEach-Object { "<th style='padding:6px 10px'>$(ConvertTo-Html (T $_))</th>" }) -join '') + "</tr>$($nr -join '')</table>"
+  } else { '' }
   $tabel = if ($r.Fouten.Count) { "<table cellspacing='0' style='border-collapse:collapse;width:100%;font-size:13px'><tr style='background:#EEF0F7;color:#5C6379;text-align:left'><th style='padding:8px 10px'>$(T 'Wat')</th><th style='padding:8px 10px'>$(T 'Melding van Exact')</th><th style='padding:8px 10px'>$(T 'Wat te doen')</th></tr>$($rijen -join '')</table>" } else { '' }
 @"
 <div style='font-family:Segoe UI,Arial,sans-serif;color:#1B2137;max-width:900px'>
@@ -1201,6 +1218,7 @@ function New-ResultaatHtml($r) {
  <div style='padding:16px 20px;background:#fff;border:1px solid #E2E5EE;border-top:0'>
   <div style='font-size:16px;font-weight:600;color:$kleur;margin-bottom:6px'>$titel</div>
   <p style='margin:0 0 14px 0'>$(T '{0} bestand(en) verwerkt' $r.Ok)$(if ($r.MetFout) { ', ' + (T '{0} bestand(en) met fouten. Wat lukte, is geboekt; de bestanden met fouten blijven op de share staan en kunnen na correctie opnieuw verwerkt worden' $r.MetFout) }).</p>
+  $nieuwHtml
   $tabel
   <p style='color:#8188A0;font-size:11px;margin-top:16px'>$(T 'Verstuurd door het programma Exact Online-koppeling (IT Partner). De volledige log zit in bijlage.')</p>
  </div>
@@ -1596,6 +1614,36 @@ function Show-Inhoud([switch]$Enkel) {
     } -Afdruk { New-InhoudAfdruk }
   } $wat
 }
+# Klanten uit de ACC-bestanden van de laatste run: wie is echt NIEUW in Exact (zoals de oude tool toonde) en wie is bijgewerkt.
+function Get-NieuweKlanten($res) { if ($res -and $res.PSObject.Properties['Klanten']) { @($res.Klanten | Where-Object { $_.Actie -eq 'Nieuw' }) } else { @() } }
+function Show-NieuweKlanten($res, [bool]$proef) {
+  $alle = if ($res -and $res.PSObject.Properties['Klanten']) { @($res.Klanten) } else { @() }
+  $nieuw = @(Get-NieuweKlanten $res); $bij = @($alle | Where-Object { $_.Actie -eq 'Bijgewerkt' }).Count
+  if (-not $alle.Count) { $C.pnlNieuw.Visibility = 'Collapsed'; return }
+  $C.txtNieuw.Text = $(if ($nieuw.Count) { if ($proef) { T '{0} nieuwe klant(en) zouden aangemaakt worden in Exact' $nieuw.Count } else { T '{0} nieuwe klant(en) aangemaakt in Exact' $nieuw.Count } }
+                       else { T 'Geen nieuwe klanten: alle klanten bestonden al in Exact' }) +
+                     $(if ($bij) { '  ·  ' + $(if ($proef) { T '{0} zouden bijgewerkt worden' $bij } else { T '{0} bijgewerkt' $bij }) })
+  $toon = @($nieuw | Select-Object -First 8 | ForEach-Object { "$($_.Code)  $($_.Naam)$(if ($_.Gemeente) { "  ·  $($_.Gemeente)" })" })
+  if ($nieuw.Count -gt 8) { $toon += T '... en nog {0}' ($nieuw.Count - 8) }
+  $C.txtNieuwLijst.Text = $toon -join "`n"; $C.txtNieuwLijst.Visibility = $(if ($toon.Count) { 'Visible' } else { 'Collapsed' })
+  $C.pnlNieuw.Visibility = 'Visible'
+}
+function Show-KlantenLijst {
+  $r = $script:LaatsteResultaat; if (-not $r -or -not $r.Res -or -not $r.Res.PSObject.Properties['Klanten']) { return }
+  # nieuwe klanten eerst, daarna de bijgewerkte; elk op code
+  $rijen = @(@($r.Res.Klanten) | Sort-Object @{ e = { if ($_.Actie -eq 'Nieuw') { 0 } else { 1 } } }, Code | ForEach-Object {
+    [pscustomobject]@{ Wat = $(if ($_.Actie -eq 'Nieuw') { T 'Nieuw' } else { T 'Bijgewerkt' }); Klant = $_.Code; Naam = $_.Naam; Adres = $_.Adres; Postcode = $_.Postcode; Gemeente = $_.Gemeente; Land = $_.Land; Btw = $_.Btw; Dealer = $_.Dealer; Bestand = $_.Bestand } })
+  $nNieuw = @($rijen | Where-Object { $_.Wat -eq (T 'Nieuw') }).Count
+  $titel = if ($r.Proef) { T 'Klanten (proef)' } else { T 'Klanten naar Exact' }
+  $sub = "$($r.Tijd.ToString('dd-MM-yyyy HH:mm'))  ·  " + (T '{0} nieuw, {1} bijgewerkt' $nNieuw ($rijen.Count - $nNieuw)) + $(if ($r.Proef) { '  ·  ' + (T 'proef: er is niets gewijzigd in Exact') })
+  $script:KlantToon = @{ Rijen = $rijen; Titel = $titel; Sub = $sub }
+  Show-Detail $titel $sub (ConvertTo-Tabel $rijen @('Wat', 'Klant', 'Naam', 'Adres', 'Postcode', 'Gemeente', 'Land', 'Btw', 'Dealer', 'Bestand')) -Enkel -Afdruk {
+    $t = $script:KlantToon; $doc = New-AfdrukDoc $t.Titel @($t.Sub)
+    $lijst = New-Object Collections.Generic.List[object]
+    foreach ($x in $t.Rijen) { $lijst.Add(@($x.Wat, $x.Klant, $x.Naam, $x.Adres, "$($x.Postcode) $($x.Gemeente)".Trim(), $x.Land, $x.Btw)) }
+    Add-AfdrukTabel $doc @(@((T 'Wat'), 1.3, $false), @((T 'Klant'), 1.3, $false), @((T 'Naam'), 4, $false), @((T 'Adres'), 4, $false), @((T 'Gemeente'), 3, $false), @((T 'Land'), 0.8, $false), @((T 'Btw'), 2.2, $false)) $lijst; $doc
+  }
+}
 function Show-ProefBoekingen {
   $p = $script:LaatsteResultaat.Res.ProefBestand
   $script:ProefLijst = @(Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json)
@@ -1866,6 +1914,11 @@ function Copy-Resultaat {
     [void]$sb.AppendLine(''); [void]$sb.AppendLine((T 'Bestanden:'))
     foreach ($b in @($r.Res.Bestanden)) { [void]$sb.AppendLine("  $($b.Bestand)  -  $(if ($b.Fouten) { T '{0} fout(en)' $b.Fouten } elseif ($r.Proef) { T 'proef OK' } else { T 'verwerkt' })") }
   }
+  $nieuw = @(Get-NieuweKlanten $r.Res)
+  if ($nieuw.Count) {
+    [void]$sb.AppendLine(''); [void]$sb.AppendLine($(if ($r.Proef) { T '{0} nieuwe klant(en) zouden aangemaakt worden in Exact' $nieuw.Count } else { T '{0} nieuwe klant(en) aangemaakt in Exact' $nieuw.Count }) + ':')
+    foreach ($k in $nieuw) { [void]$sb.AppendLine(("  $($k.Code)  $($k.Naam)  $(@($k.Postcode, $k.Gemeente, $k.Land) -join ' ')").TrimEnd()) }
+  }
   if ($r.Fouten.Count) {
     [void]$sb.AppendLine(''); [void]$sb.AppendLine((T 'Fouten ({0}):' $r.Fouten.Count))
     $i = 0
@@ -2011,6 +2064,7 @@ $C.btnNieuweVersie.Add_Click({ Invoke-Veilig { Invoke-UpdateVraag $script:Nieuwe
 $script:UpdateTimer = New-Object Windows.Threading.DispatcherTimer; $script:UpdateTimer.Interval = [TimeSpan]::FromHours(4)
 $script:UpdateTimer.Add_Tick({ if (-not $script:NieuweRelease) { try { Test-Update -Stil } catch {} } }); $script:UpdateTimer.Start()
 $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
+$C.btnNieuwBekijk.Add_Click({ Invoke-Veilig { Show-KlantenLijst } })
 $C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
 function Show-ShareInstelling {
   $C.tabs.SelectedIndex = 1
@@ -2133,7 +2187,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'meer') { Get-Bestanden; Wait-Gui; foreach ($r in $script:Rijen) { $r.Kies = ($env:EOL_GUI_TEST -notmatch 'acc' -or $r.Soort -eq 'ACC') }; Show-Inhoud; Wait-Gui }   # alle (of alle ACC) aangevinkt
-  elseif ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
+  elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch 'klanten') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
@@ -2172,6 +2226,11 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
     foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Dealer -eq @($script:Rijen | Where-Object Kiesbaar)[0].Dealer) { $r.Kies = $true } }
     if ($env:EOL_GUI_TEST -match 'echt' -and -not $script:DlgSchermafdruk) { function Show-Dialoog { $true } }
     Start-Verwerking -Proef:($env:EOL_GUI_TEST -match 'proef'); Wait-Gui; Wait-Gui
+  }
+  if ($env:EOL_GUI_TEST -match '^(proef|echt)klanten') {   # verwerking + venster met de nieuwe/bijgewerkte klanten (afdruk: ook afdrukvoorbeeld)
+    foreach ($r in $script:Rijen) { if ($r.Kiesbaar -and $r.Soort -eq 'ACC') { $r.Kies = $true } }
+    if ($env:EOL_GUI_TEST -match '^echt') { function Show-Dialoog { $true } }
+    Start-Verwerking -Proef:($env:EOL_GUI_TEST -match '^proef'); Wait-Gui; Wait-Gui; Show-KlantenLijst
   }
   if ($env:EOL_GUI_TEST -eq 'keuzelijst') {   # uitgeklapte keuzelijst (dealers) en taalmenu apart als PNG (popups staan in een eigen venster)
     function Save-Element($el, $pad) {

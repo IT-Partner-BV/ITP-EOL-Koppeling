@@ -662,6 +662,11 @@ function Set-OfflineCodes($t) {
 }
 $script:GL = $null; $script:OfflineJson = New-Object Collections.Generic.List[object]; $script:ProefJson = New-Object Collections.Generic.List[object]
 $script:Resultaat = New-Object Collections.Generic.List[object]
+$script:KlantLog = New-Object Collections.Generic.List[object]   # klanten uit ACC-bestanden: Nieuw / Bijgewerkt (GUI: lijst nieuwe klanten)
+function Add-KlantLog($a, $body, [string]$bestand, [string]$actie) {
+  $script:KlantLog.Add([pscustomobject]@{ Actie = $actie; Code = "$($a.Code)".Trim(); Naam = $a.Name; Adres = $a.AddressLine1; Postcode = $a.Postcode; Gemeente = $a.City
+    Land = $(if ($body -and $body.Contains('Country')) { $body.Country } else { "$($a.Country)".Trim() }); Btw = $a.VATNumber; Dealer = $Dealer; Administratie = $Divisie; Bestand = $bestand })
+}
 # Klantcode: Exact bewaart codes rechts uitgelijnd op 18 tekens. Probeer de code zoals ze is en zonder voorloopnullen.
 function Find-Klant([string]$code) {
   if ($Offline) { return "<klant $code>" }
@@ -770,14 +775,15 @@ function Invoke-AccBestand($f) {
       # Ander land dan in Exact: de provincie in Exact hoort bij het oude land en wordt dan ongeldig -> leegmaken.
       if ($bestaand -and $body.Contains('Country') -and "$($bestaand.Country)".Trim() -and "$($bestaand.Country)".Trim() -ne $body.Country) { $body.State = $null }
       $gelijk = $id -and (Test-KlantGelijk $body $bestaand)
-      if ($Proef) { Write-Host "  (proef) klant $($a.Code) $($a.Name): $(if ($gelijk) { 'ongewijzigd' } elseif ($id) { 'bijwerken' } else { 'NIEUW aanmaken' })"; if (-not $id) { $script:Klanten[$a.Code] = "<nieuw $($a.Code)>" }; continue }
+      if ($Proef) { Write-Host "  (proef) klant $($a.Code) $($a.Name): $(if ($gelijk) { 'ongewijzigd' } elseif ($id) { 'bijwerken' } else { 'NIEUW aanmaken' })"; if (-not $id) { $script:Klanten[$a.Code] = "<nieuw $($a.Code)>"; Add-KlantLog $a $body $f.Name 'Nieuw' } elseif (-not $gelijk) { Add-KlantLog $a $body $f.Name 'Bijgewerkt' }; continue }
       if ($gelijk) { Write-Host "  klant $($a.Code) $($a.Name): ongewijzigd" -ForegroundColor DarkGray; continue }
       if ($id) { $null = Invoke-Eol PUT "crm/Accounts(guid'$id')" $body; $hoe = 'bijgewerkt'
         if ($bestaand) { foreach ($k in $body.Keys) { try { $bestaand.$k = $body[$k] } catch {} } } }
       else { $body.Code = $a.Code; $r = Invoke-Eol POST 'crm/Accounts' $body; $id = $r.d.ID; $script:Klanten[$a.Code] = $id; $hoe = 'aangemaakt'
         if ($null -ne $script:KlantInfo) { $nw = [pscustomobject]$body; $nw | Add-Member ID $id -Force; $script:KlantInfo[$a.Code.Trim()] = $nw } }
       Add-Register 'Klant' "$Voor$($a.Code)" $id $f.Name $hoe
-      Write-Host "  klant $($a.Code) $($a.Name): $hoe"
+      Add-KlantLog $a $body $f.Name $(if ($hoe -eq 'aangemaakt') { 'Nieuw' } else { 'Bijgewerkt' })
+      Write-Host "  klant $($a.Code) $($a.Name): $(if ($hoe -eq 'aangemaakt') { 'NIEUW aangemaakt in Exact' } else { $hoe })"
     } catch { $fout++; $m = $_.Exception.Message
       if ($m -match 'Ongeldige referentie: (Land|Provincie)') { $m += " (land in het bestand: '$("$($a.Country)".Trim())'$(if ($body -and $body.Contains('Country')) { ", naar Exact: '$($body.Country)'" }))" }
       Add-Fout $f.Name "Klant" "$($a.Code) $($a.Name)" $m; Write-Host "  FOUT klant $($a.Code): $m" -ForegroundColor Red }
@@ -1110,6 +1116,11 @@ try {
     Write-Host "`nOFFLINE: $($script:OfflineJson.Count) boekingen zoals ze naar Exact zouden gaan (met fictieve id's): $uit" -ForegroundColor Cyan
   }
 
+  $nieuweKlanten = @($script:KlantLog | Where-Object Actie -eq 'Nieuw')
+  if ($nieuweKlanten.Count) {
+    Write-Host "`n$($nieuweKlanten.Count) nieuwe klant(en) $(if ($Proef) { 'zouden aangemaakt worden' } else { 'aangemaakt' }) in Exact:" -ForegroundColor Green
+    foreach ($k in $nieuweKlanten) { Write-Host ("  $($k.Code)  $($k.Naam)  $(@($k.Postcode, $k.Gemeente, $k.Land) -join ' ')".TrimEnd()) -ForegroundColor Green }
+  }
   if ($script:Fouten.Count) {
     $code = 1
     Write-Host "`n$($script:Fouten.Count) fout(en):" -ForegroundColor Red; $script:Fouten | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
@@ -1133,7 +1144,7 @@ try {
   if ($verbonden) { Disconnect-DmsShare }
   if ($Gui) {
     $pj = $null; if ($Proef -and $script:ProefJson.Count) { $pj = Join-Path $root "werk\eol_proef-$stempel.json"; $script:ProefJson | ConvertTo-Json -Depth 10 | Set-Content -Path $pj -Encoding UTF8 }
-    Out-GuiJson ([pscustomobject]@{ Code = $code; Proef = [bool]$Proef; Bestanden = $script:Resultaat.ToArray(); Fouten = $script:FoutObj.ToArray(); ProefBestand = $pj; Log = $log; Duur = [int]((Get-Date) - $script:Begin).TotalSeconds; DagRest = $script:DagRest })
+    Out-GuiJson ([pscustomobject]@{ Code = $code; Proef = [bool]$Proef; Bestanden = $script:Resultaat.ToArray(); Fouten = $script:FoutObj.ToArray(); ProefBestand = $pj; Log = $log; Duur = [int]((Get-Date) - $script:Begin).TotalSeconds; DagRest = $script:DagRest; Klanten = $script:KlantLog.ToArray() })
   }
   Write-Host ("Duur: {0}{1}" -f (Format-Duur ((Get-Date) - $script:Begin).TotalSeconds), $(if ($script:DagRest) { ", Exact API nog $($script:DagRest) aanroepen vandaag" }))
   try { Stop-Transcript | Out-Null } catch {}
