@@ -53,7 +53,16 @@ param(
   [string]$Toon,         # met -Lijst: inhoud van dit ene bestand als JSON (klanten of boekingen)
   [switch]$Bewerk,       # met -Lijst -Toon: de aanpasbare velden (GUI: Bestand bewerken)
   [string]$Wijzigingen,  # met -Lijst -Toon: JSON-bestand met wijzigingen; toepassen en het bestand bewaren
-  [switch]$Gui           # op het einde een JSON-samenvatting (bestanden, fouten met uitleg) voor de GUI
+  [switch]$Gui,          # op het einde een JSON-samenvatting (bestanden, fouten met uitleg) voor de GUI
+  # ---- AIM-rapportering (Volvo): saldi uit Exact naar AIM_<BMCode>_<periode>.TXT (zie eol_aim.ps1) ----
+  [switch]$Aim,          # AIM-bestand maken voor -AimDivisie, boekjaar -AimJaar, periodes -AimVan t/m -AimTot
+  [switch]$AimJaren,     # boekjaren en periodes van -AimDivisie (JSON met -Json), voor de keuzelijsten in het programma
+  [int]$AimDivisie,
+  [int]$AimJaar,
+  [int]$AimVan,
+  [int]$AimTot,
+  [string]$AimPeriode,   # MMJJ in de kop van het bestand (leeg = maand/jaar van het einde van periode -AimTot)
+  [string]$AimMap        # waar het bestand komt (leeg = AimMap uit de instellingen, anders <installatie>\AIM)
 )
 $ErrorActionPreference = 'Stop'
 if ([Console]::IsOutputRedirected) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {} }
@@ -129,7 +138,9 @@ function Get-FoutUitleg([string]$m) {
     @('Postcode|postcode','De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
     @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
     @('^(?![\s\S]*niet meer geldig)[\s\S]*(token|aanmelding|invalid_grant|HTTP 401)', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Instellingen > 3. Aanmelden bij Exact en meld opnieuw aan.'),
-    @('nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
+    @('AIM is nog niet ingesteld|BM-code ontbreekt', 'Vul op het tabblad AIM-rapport de BM-code en de dagboeken (INI, CLA, CON) in en klik op ''AIM-instellingen opslaan''.'),
+    @('Boekjaar \d+ bestaat niet|Periode \d+ bestaat niet|ligt na periode tot', 'Kies een boekjaar en periodes die in Exact bestaan (vernieuwknop naast de administratie op het tabblad AIM-rapport).'),
+    @('^(?![\s\S]*AIM)[\s\S]*nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
     @('^(?![\s\S]*nog niet ingesteld)[\s\S]*(share|GDS-map niet bereikbaar|1326|1219|netwerk)','De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
     @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),
     @('HTTP 5\d\d', 'Exact gaf een fout terug. Lees de melding van Exact; is ze onduidelijk, probeer later opnieuw.')
@@ -344,6 +355,88 @@ if ($BtwLijst) {   # btw-codes per administratie, om EolGeenBtwCode te kiezen (c
       Format-Table @{n='Code';e={"'$($_.Code)'"}}, Description, @{n='Type';e={$_.Type}}, @{n='%';e={$_.Percentage}}, IsBlocked -AutoSize | Out-Host
   }
   Write-Host "Type: E = exclusief, I = inclusief, N = geen btw. Zet de code (zonder aanhalingstekens, spaties tellen mee) als EolGeenBtwCode in klant.psd1." -ForegroundColor Yellow
+  return
+}
+if ($AimJaren -or $Aim) {   # AIM-rapportering: enkel lezen in Exact, schrijft een tekstbestand (geen boekingen)
+  . (Join-Path $PSScriptRoot 'eol_aim.ps1')
+  try {
+    if (-not $cfg.EolClientId) { throw 'De Exact-app (client id) is nog niet ingesteld: programma > Instellingen > 2. Exact Online-app (of EolClientId in klant.psd1).' }
+    if (-not $AimDivisie) { throw 'Kies een Exact-administratie voor het AIM-rapport.' }
+    $Divisie = $AimDivisie
+    if ($Aim) {   # eerst de instellingen, dan pas Exact
+      try { Start-Transcript -Path (Join-Path $root "logs\eol-aim-$stempel.log") | Out-Null } catch {}
+      $instel = $null; if ($cfg.AimAdmins -is [hashtable]) { $instel = $cfg.AimAdmins["$Divisie"] }
+      if (-not ($instel -is [hashtable])) { throw "AIM is nog niet ingesteld voor administratie $($Divisie): programma > tabblad AIM-rapport (BM-code, dagboeken INI/CLA/CON)." }
+      if (-not "$($instel.BMCode)".Trim()) { throw "BM-code ontbreekt voor administratie $Divisie (programma > tabblad AIM-rapport)." }
+    }
+    $perioden = @(Get-EolAlles 'financial/FinancialPeriods?$select=FinYear,FinPeriod,StartDate,EndDate' | ForEach-Object {
+      [pscustomobject]@{ Jaar = [int]$_.FinYear; Periode = [int]$_.FinPeriod; Van = (ConvertFrom-EolDatum $_.StartDate).Date; Tot = (ConvertFrom-EolDatum $_.EndDate).Date } })
+    if ($AimJaren) {
+      $jaren = foreach ($g in @($perioden | Group-Object Jaar | Sort-Object { [int]$_.Name } -Descending)) {
+        $ps = @($g.Group | Sort-Object Periode)
+        [pscustomobject]@{ Jaar = [int]$g.Name; Van = $ps[0].Van.ToString('yyyy-MM-dd'); Tot = $ps[-1].Tot.ToString('yyyy-MM-dd')
+          Perioden = @($ps | ForEach-Object { [pscustomobject]@{ Periode = $_.Periode; Van = $_.Van.ToString('yyyy-MM-dd'); Tot = $_.Tot.ToString('yyyy-MM-dd') } }) }
+      }
+      if ($Json) { Out-GuiJson ([pscustomobject]@{ Divisie = $Divisie; Jaren = @($jaren) }) }
+      else { $jaren | ForEach-Object { "{0}: {1} - {2} ({3} periodes)" -f $_.Jaar, $_.Van, $_.Tot, @($_.Perioden).Count } | Out-Host }
+      return
+    }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $script:ApiN = 0
+    $jp = @($perioden | Where-Object { $_.Jaar -eq $AimJaar } | Sort-Object Periode)
+    if (-not $jp.Count) { throw "Boekjaar $AimJaar bestaat niet in administratie $Divisie." }
+    if ($AimVan -lt 1) { $AimVan = 1 }; if ($AimTot -lt 1) { $AimTot = $jp[-1].Periode }
+    if ($AimVan -gt $AimTot) { throw "Periode van ($AimVan) ligt na periode tot ($AimTot)." }
+    $eind = @($jp | Where-Object { $_.Periode -eq $AimTot })[0]; if (-not $eind) { throw "Periode $AimTot bestaat niet in boekjaar $AimJaar." }
+    $start = @($jp | Where-Object { $_.Periode -eq $AimVan })[0]
+    if (-not $AimPeriode) { $AimPeriode = Get-AimPeriodeStandaard $eind.Tot }
+    if ($AimPeriode -notmatch '^\d{4}$') { throw "AIM-periode '$AimPeriode' moet 4 cijfers zijn (MMJJ, bv. 0326)." }
+    $bm = "$($instel.BMCode)".Trim(); $munt = if ("$($instel.Munt)".Trim()) { "$($instel.Munt)".Trim() } else { 'EUR' }
+    $sleutel = if ("$($instel.Sleutel)".Trim()) { "$($instel.Sleutel)".Trim() } else { '12' }
+    $doelMap = if ($AimMap) { $AimMap } elseif ($cfg.AimMap) { "$($cfg.AimMap)" } else { Join-Path $root 'AIM' }
+    Write-Host "AIM-rapport: administratie $Divisie, BM-code $bm, boekjaar $AimJaar periode $AimVan t/m $AimTot ($($start.Van.ToString('dd-MM-yyyy')) - $($eind.Tot.ToString('dd-MM-yyyy'))), AIM-periode $AimPeriode"
+    Write-Host "  dagboeken klasse 8: INI='$($instel.INI)' CLA='$($instel.CLA)' CON='$($instel.CON)'"
+    Write-Stap 'AIM' 0 3 'Saldi ophalen uit Exact'
+    $saldi = @(Get-EolAlles "financial/ReportingBalance?`$filter=ReportingYear eq $AimJaar&`$select=GLAccount,GLAccountCode,CostCenterCode,ReportingPeriod,Type,Amount,AmountDebit,AmountCredit,Status")
+    Write-Host "  $($saldi.Count) saldo-rijen (rekening/kostenplaats/periode/type) $(Get-Duur $sw 0 0)"
+    # klasse 8: per dagboek nodig -> transactielijnen, enkel voor de 8-rekeningen met bewegingen in de gekozen periodes
+    $gl8 = @($saldi | Where-Object { "$($_.GLAccountCode)".Trim().StartsWith('8') -and [int]$_.Type -notin $script:AimBeginTypes -and [int]$_.ReportingPeriod -ge $AimVan -and [int]$_.ReportingPeriod -le $AimTot } |
+      ForEach-Object { "$($_.GLAccount)" } | Where-Object { $_ } | Sort-Object -Unique)
+    Write-Stap 'AIM' 1 3 "Klasse 8 per dagboek ophalen ($($gl8.Count) rekeningen)"
+    $lijnen8 = New-Object Collections.Generic.List[object]
+    for ($i = 0; $i -lt $gl8.Count; $i += 10) {
+      $deel = $gl8[$i..([Math]::Min($i + 9, $gl8.Count - 1))]
+      $of = ($deel | ForEach-Object { "GLAccount eq guid'$_'" }) -join ' or '
+      foreach ($x in @(Get-EolAlles "bulk/Financial/TransactionLines?`$filter=FinancialYear eq $AimJaar and FinancialPeriod ge $AimVan and FinancialPeriod le $AimTot and ($of)&`$select=GLAccountCode,CostCenter,JournalCode,FinancialPeriod,Type,AmountDC")) { if ($x) { $lijnen8.Add($x) } }
+    }
+    Write-Host "  $($lijnen8.Count) transactielijnen klasse 8 $(Get-Duur $sw 0 0)"
+    # controle: per 8-rekening moet de som van de lijnen gelijk zijn aan de saldi (anders mist er iets in de transactielijnen)
+    $verschil = @()
+    foreach ($g in @($saldi | Where-Object { "$($_.GLAccountCode)".Trim().StartsWith('8') -and [int]$_.Type -notin $script:AimBeginTypes -and [int]$_.ReportingPeriod -ge $AimVan -and [int]$_.ReportingPeriod -le $AimTot } | Group-Object { "$($_.GLAccountCode)".Trim() })) {
+      $a = [decimal]($g.Group | Measure-Object Amount -Sum).Sum
+      $b = [decimal](@($lijnen8 | Where-Object { "$($_.GLAccountCode)".Trim() -eq $g.Name -and [int]$_.Type -notin $script:AimBeginTypes }) | Measure-Object AmountDC -Sum).Sum
+      if ([Math]::Abs($a - $b) -gt 0.01) { $verschil += "rekening $($g.Name): saldi $($a.ToString('N2', $Inv)) <> transactielijnen $($b.ToString('N2', $Inv))" }
+    }
+    foreach ($v in $verschil) { Write-Host "  LET OP $v" -ForegroundColor Yellow }
+    Write-Stap 'AIM' 2 3 'AIM-bestand schrijven'
+    $regels = @(Get-AimRegels $saldi $lijnen8.ToArray() $instel $AimVan $AimTot)
+    $sleutelFout = @($regels | Where-Object { $_.Sleutel.Length -ne [int]$sleutel } | Select-Object -First 5 | ForEach-Object { $_.Sleutel })
+    if ($sleutelFout.Count) { Write-Host "  LET OP sleutel niet $sleutel tekens lang: $($sleutelFout -join ', ') (rekeningcode niet 6 tekens?)" -ForegroundColor Yellow }
+    $f = Write-AimBestand $doelMap $bm $AimPeriode $sleutel $munt $regels
+    $som = [decimal]0; foreach ($r in $regels) { $som += $r.Bedrag }
+    Write-Host "  $($regels.Count) regels, som $($som.ToString('N2', $Inv)) -> $($f.Txt)" -ForegroundColor Green
+    Write-Host "  voor Excel: $($f.Csv)"
+    Write-Host "Duur: $(Format-Duur $sw.Elapsed.TotalSeconds), $($script:ApiN) oproepen naar Exact$(if ($script:DagRest) { ", Exact API nog $($script:DagRest) aanroepen vandaag" })"
+    if ($Json -or $Gui) {
+      Out-GuiJson ([pscustomobject]@{ Txt = $f.Txt; Csv = $f.Csv; Regels = $regels.Count; Som = $som; Divisie = $Divisie; BMCode = $bm; Periode = $AimPeriode
+        Jaar = $AimJaar; Van = $AimVan; Tot = $AimTot; Waarschuwingen = @($verschil + $(if ($sleutelFout.Count) { "sleutel niet $sleutel tekens: $($sleutelFout -join ', ')" })) })
+    }
+  } catch {
+    Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  ($($_.InvocationInfo.ScriptName | Split-Path -Leaf):$($_.InvocationInfo.ScriptLineNumber))" -ForegroundColor DarkGray
+    if ($Json -or $Gui) { Out-GuiJson ([pscustomobject]@{ Fout = $_.Exception.Message; Uitleg = (Get-FoutUitleg $_.Exception.Message) }) }
+    $script:AimFout = $true
+  } finally { try { Stop-Transcript | Out-Null } catch {} }
+  if ($script:AimFout) { exit 1 }
   return
 }
 

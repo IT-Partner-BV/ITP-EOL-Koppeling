@@ -583,6 +583,90 @@ $HoofdXaml = @'
      </Border>
     </Grid>
    </TabItem>
+
+   <!-- ============================================================ AIM-RAPPORT (Volvo) -->
+   <TabItem Header="AIM-rapport">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,6,0">
+       <Border Style="{StaticResource Kaart}">
+        <StackPanel>
+         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-bestand maken"/>
+         <TextBlock Style="{StaticResource Uitleg}" Text="Saldi per grootboekrekening, kostenplaats en dagboek uit Exact Online in het AIM-formaat van Volvo (AIM_&lt;BM-code&gt;_&lt;periode&gt;.TXT), zoals de oude EOLtoGDS-tool. Er wordt enkel gelezen in Exact: niets geboekt of gewijzigd. Naast het TXT-bestand komt een CSV om in de rapportering (Excel, blad AIM extract) te plakken."/>
+         <TextBlock Style="{StaticResource Lbl}" Text="Exact-administratie"/>
+         <DockPanel>
+          <Button x:Name="btnAimJaren" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" ToolTip="Boekjaren en periodes opnieuw ophalen uit Exact"><TextBlock Style="{StaticResource Ico}" Text="&#xE72C;" Margin="0"/></Button>
+          <ComboBox x:Name="cmbAimAdmin" DisplayMemberPath="Tekst" SelectedValuePath="Code" VerticalContentAlignment="Center"/>
+         </DockPanel>
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="Boekjaar"/><ComboBox x:Name="cmbAimJaar" DisplayMemberPath="Tekst"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Van periode"/><ComboBox x:Name="cmbAimVan" DisplayMemberPath="Tekst"/></StackPanel>
+          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Tot en met periode"/><ComboBox x:Name="cmbAimTot" DisplayMemberPath="Tekst"/></StackPanel>
+         </Grid>
+         <TextBlock Style="{StaticResource Lbl}" Text="AIM-periode in het bestand (MMJJ)"/>
+         <TextBox x:Name="txtAimPeriode" Width="120" HorizontalAlignment="Left"/>
+         <TextBlock x:Name="lblAimPeriode" Style="{StaticResource Uitleg}" Margin="0,4,0,0" Text="Standaard maand en jaar van het einde van de laatste periode (bv. 31-03-2026 = 0326)."/>
+         <TextBlock Style="{StaticResource Lbl}" Text="Map voor het AIM-bestand"/>
+         <DockPanel>
+          <Button x:Name="btnAimKiesMap" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" Content="Bladeren"/>
+          <TextBox x:Name="txtAimMap"/>
+         </DockPanel>
+         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+          <Button x:Name="btnAimMaak" Style="{StaticResource Primair}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="AIM-bestand maken"/></StackPanel></Button>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Kaart}">
+        <StackPanel>
+         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-instellingen voor deze administratie"/>
+         <TextBlock Style="{StaticResource Uitleg}" Text="De BM-code van de dealer bij Volvo en de Exact-dagboeken waarvan de boekingen op rekeningen 8xxxxx apart moeten staan (INI, CLA, CON). Andere dagboeken komen als G/L in het bestand."/>
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="BM-code"/><TextBox x:Name="txtAimBM"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Sleutellengte"/><TextBox x:Name="txtAimSleutel"/></StackPanel>
+          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Munt"/><TextBox x:Name="txtAimMunt"/></StackPanel>
+          <StackPanel Grid.Row="1"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek INI"/><TextBox x:Name="txtAimINI"/></StackPanel>
+          <StackPanel Grid.Row="1" Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CLA"/><TextBox x:Name="txtAimCLA"/></StackPanel>
+          <StackPanel Grid.Row="1" Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CON"/><TextBox x:Name="txtAimCON"/></StackPanel>
+         </Grid>
+         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button x:Name="btnAimBewaar" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="AIM-instellingen opslaan"/></StackPanel></Button>
+          <TextBlock x:Name="lblAimBewaard" VerticalAlignment="Center" Foreground="#17683F"/>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+     <Grid Grid.Column="2">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource Kaart}" Padding="0">
+       <DockPanel>
+        <Border x:Name="bnrAim" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
+         <StackPanel>
+          <TextBlock x:Name="txtAimResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier nadat het AIM-bestand gemaakt is."/>
+          <TextBlock x:Name="txtAimResultaatSub" FontSize="12" Foreground="#5C6379" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+         </StackPanel>
+        </Border>
+        <WrapPanel Margin="12,10,12,4">
+         <Button x:Name="btnAimBekijk" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
+         <Button x:Name="btnAimExcel" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" ToolTip="De CSV (sleutel;bedrag) openen, om in de rapportering te plakken"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="CSV openen"/></StackPanel></Button>
+         <Button x:Name="btnAimOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" Content="TXT openen"/>
+         <Button x:Name="btnAimMapOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" Content="Map openen"/>
+        </WrapPanel>
+       </DockPanel>
+      </Border>
+      <Border Grid.Row="1" Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="VERLOOP" Foreground="#C9CFE6" FontSize="11" FontWeight="SemiBold" Margin="14,10,0,4"/>
+        <TextBox x:Name="txtAimLog" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,10,10"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </Grid>
+   </TabItem>
   </TabControl>
  </DockPanel>
 </Window>
@@ -741,7 +825,7 @@ function Confirm-Vraag([string]$tekst, [string]$titel = 'Bevestigen') {
 }
 function Invoke-Veilig([scriptblock]$sb) { try { & $sb } catch { Show-Melding "$(T 'Er liep iets mis:')`n`n$(T $_.Exception.Message)" 'Fout' 'Error' } }
 function Set-Voet([string]$t) { $C.lblVoet.Text = $t }
-function Add-Log([string]$t) { $C.txtLog.AppendText($t); $C.txtLog.ScrollToEnd() }
+function Add-Log([string]$t) { $v = if ($script:LogVak) { $C[$script:LogVak] } else { $C.txtLog }; $v.AppendText($t); $v.ScrollToEnd() }   # AIM-tabblad heeft een eigen verloop
 function Format-Datum($d) { if ($d) { try { ([datetime]$d).ToString('dd-MM-yyyy HH:mm') } catch { "$d" } } else { '' } }
 
 function Get-ExactKluis { if (Test-Path $Kluis) { try { Import-Clixml $Kluis } catch { $null } } else { $null } }
@@ -1021,13 +1105,14 @@ function Update-Voortgang([string]$regel) {   # dealer|bestand|nr|totaal|tekst (
   }
   Update-Klok
 }
-function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg, [string[]]$Voortgang) {
+function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [switch]$LogLeeg, [string[]]$Voortgang, [string]$LogVak = 'txtLog') {
   if ($script:Proc) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.'; return }
+  $script:LogVak = $LogVak
   $wat = T $wat
   $script:UitBestand = Join-Path $env:TEMP "eol_gui_$PID.out"; $script:ErrBestand = Join-Path $env:TEMP "eol_gui_$PID.err"
   Remove-Item $script:UitBestand, $script:ErrBestand -Force -ErrorAction SilentlyContinue
   $script:Gelezen = 0; $script:Rest = ''; $script:Buffer = New-Object Text.StringBuilder; $script:Klaar = $klaar
-  if ($LogLeeg) { $C.txtLog.Clear() }
+  if ($LogLeeg) { $C[$LogVak].Clear() }
   Add-Log "---- $((Get-Date).ToString('HH:mm:ss'))  $wat`r`n"
   $a = "-NoProfile -ExecutionPolicy Bypass -File `"$Koppeling`" $argumenten"
   $script:Proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -WorkingDirectory $Scripts -WindowStyle Hidden `
@@ -1041,7 +1126,7 @@ function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [swit
   $script:Timer.Start()
 }
 function Set-Bezig([bool]$b, [string]$wat) {
-  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnBewerk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar') { $C[$n].IsEnabled = -not $b }
+  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnBewerk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar', 'btnAimMaak', 'btnAimJaren') { $C[$n].IsEnabled = -not $b }
   $C.btnStop.Visibility = if ($b) { 'Visible' } else { 'Collapsed' }
   $W.Cursor = if ($b) { [Windows.Input.Cursors]::AppStarting } else { $null }
   Set-Voet $(if ($b) { T 'Bezig: {0} ...' $wat } else { T 'Klaar.' })
@@ -2091,6 +2176,176 @@ $W.Add_Closing({
   }
 })
 
+# ================================================================= AIM-rapport (Volvo)
+# eol_koppeling.ps1 -AimJaren (boekjaren/periodes) en -Aim (bestand maken). Instellingen per administratie in
+# eol_instellingen.psd1: AimAdmins = @{ '<divisie>' = @{ BMCode; INI; CLA; CON; Sleutel; Munt } }, AimMap = map.
+$script:AimJaren = @{}   # divisie -> boekjaren (uit -AimJaren), enkel voor deze sessie
+$script:AimLaatste = $null
+function ConvertFrom-AimDatum([string]$s) { [datetime]::ParseExact($s, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) }
+function Get-AimInstel([string]$div) { $a = $script:Cfg.AimAdmins; if ($a -is [hashtable] -and $a[$div] -is [hashtable]) { $a[$div] } else { @{} } }
+function New-AimKeuze([string]$code, [string]$tekst) { $a = New-Object EolAdmin; $a.Code = $code; $a.Tekst = $tekst; $a }
+function Show-AimAdmins {
+  $paren = @(Get-DealerParen)
+  $codes = @(@($paren | ForEach-Object { "$($_.Divisie)" }) + @(if ($script:Cfg.AimAdmins -is [hashtable]) { $script:Cfg.AimAdmins.Keys }) | Where-Object { $_ -and $_ -ne '0' } | Sort-Object -Unique)
+  $lijst = foreach ($code in $codes) {
+    $dl = @($paren | Where-Object { "$($_.Divisie)" -eq $code } | ForEach-Object { $_.Dealer })
+    New-AimKeuze $code ("$code   $(Get-AdminNaam $code)".TrimEnd() + $(if ($dl.Count) { "   (dealer $($dl -join ', '))" }))
+  }
+  $oud = "$($C.cmbAimAdmin.SelectedValue)"
+  $C.cmbAimAdmin.ItemsSource = @($lijst)
+  $kies = @($oud, "$($script:Cfg.AimLaatste)") | Where-Object { $_ -and $codes -contains $_ } | Select-Object -First 1
+  $i = if ($kies) { [array]::IndexOf([string[]]$codes, [string]$kies) } else { 0 }   # via de index: SelectedValue direct na ItemsSource gaf geen SelectionChanged met de juiste waarde
+  if ($codes.Count) { if ($C.cmbAimAdmin.SelectedIndex -eq $i) { Show-AimInstel $codes[$i]; Show-AimJaren $codes[$i] } else { $C.cmbAimAdmin.SelectedIndex = $i } }
+  if (-not $C.txtAimMap.Text) { $C.txtAimMap.Text = if ($script:Cfg.AimMap) { "$($script:Cfg.AimMap)" } else { Join-Path $Root 'AIM' } }
+}
+function Show-AimInstel([string]$div) {
+  $i = Get-AimInstel $div
+  $C.txtAimBM.Text = "$($i.BMCode)"; $C.txtAimINI.Text = "$($i.INI)"; $C.txtAimCLA.Text = "$($i.CLA)"; $C.txtAimCON.Text = "$($i.CON)"
+  $C.txtAimSleutel.Text = if ("$($i.Sleutel)") { "$($i.Sleutel)" } else { '12' }
+  $C.txtAimMunt.Text = if ("$($i.Munt)") { "$($i.Munt)" } else { 'EUR' }
+  $C.lblAimBewaard.Text = ''
+}
+function Save-AimInstel([switch]$Stil) {
+  $div = "$($C.cmbAimAdmin.SelectedValue)"; if (-not $div) { throw (T 'Kies eerst een Exact-administratie.') }
+  $bm = $C.txtAimBM.Text.Trim().ToUpper()
+  $sl = $C.txtAimSleutel.Text.Trim(); if ($sl -and $sl -notmatch '^\d{1,3}$') { throw (T "Sleutellengte '{0}' is geen getal (meestal 12)." $sl) }
+  $h = @{}; if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in $o.Keys) { $h[$k] = $o[$k] } }
+  $a = @{}; if ($h.AimAdmins -is [hashtable]) { foreach ($k in $h.AimAdmins.Keys) { $a["$k"] = $h.AimAdmins[$k] } }
+  $a[$div] = @{ BMCode = $bm; INI = $C.txtAimINI.Text.Trim(); CLA = $C.txtAimCLA.Text.Trim(); CON = $C.txtAimCON.Text.Trim()
+    Sleutel = $(if ($sl) { $sl } else { '12' }); Munt = $(if ($C.txtAimMunt.Text.Trim()) { $C.txtAimMunt.Text.Trim().ToUpper() } else { 'EUR' }) }
+  $h.AimAdmins = $a; $h.AimLaatste = $div
+  $map = $C.txtAimMap.Text.Trim().TrimEnd('\'); if ($map -and $map -ne (Join-Path $Root 'AIM')) { $h.AimMap = $map } elseif ($h.ContainsKey('AimMap')) { $h.Remove('AimMap') }
+  Save-InstellingenBestand $h
+  if (-not $Stil) { $C.lblAimBewaard.Text = '  ' + (T 'Opgeslagen om {0}' (Get-Date).ToString('HH:mm')) }
+}
+function Show-AimJaren([string]$div) {
+  $jaren = @($script:AimJaren[$div])
+  $C.cmbAimJaar.ItemsSource = @(foreach ($j in $jaren) { if ($j) { New-AimKeuze "$($j.Jaar)" ("$($j.Jaar)   ($((ConvertFrom-AimDatum $j.Van).ToString('MM-yy')) - $((ConvertFrom-AimDatum $j.Tot).ToString('MM-yy')))") } })
+  if (-not $jaren.Count -or -not $jaren[0]) { $C.cmbAimVan.ItemsSource = $null; $C.cmbAimTot.ItemsSource = $null; return }
+  # standaard: het boekjaar van de laatste afgesloten maand (jaren staan van nieuw naar oud)
+  $ref = (Get-Date -Day 1).Date.AddDays(-1)
+  $kies = @($jaren | Where-Object { (ConvertFrom-AimDatum $_.Van) -le $ref -and (ConvertFrom-AimDatum $_.Tot) -ge $ref })[0]
+  if (-not $kies) { $kies = @($jaren | Where-Object { (ConvertFrom-AimDatum $_.Van) -le $ref })[0] }
+  if (-not $kies) { $kies = $jaren[-1] }
+ $C.cmbAimJaar.SelectedIndex = [array]::IndexOf(@($jaren | ForEach-Object { "$($_.Jaar)" }), "$($kies.Jaar)")
+}
+function Get-AimJaarSel { $div = "$($C.cmbAimAdmin.SelectedValue)"; $s = $C.cmbAimJaar.SelectedItem; if ($div -and $s) { @($script:AimJaren[$div] | Where-Object { "$($_.Jaar)" -eq $s.Code })[0] } }
+function Show-AimPerioden {
+  $j = Get-AimJaarSel; if (-not $j) { $C.cmbAimVan.ItemsSource = $null; $C.cmbAimTot.ItemsSource = $null; return }
+  $ps = @($j.Perioden)
+  $maak = { @(foreach ($p in $ps) { $pv = ConvertFrom-AimDatum $p.Van; $pt = ConvertFrom-AimDatum $p.Tot
+    New-AimKeuze "$($p.Periode)" ("$($p.Periode)   (" + $(if ($pv.Day -eq 1 -and $pt -eq $pv.AddMonths(1).AddDays(-1)) { $pv.ToString('MM-yyyy') } else { "$($pv.ToString('dd-MM')) - $($pt.ToString('dd-MM-yy'))" }) + ')') }) }
+  $C.cmbAimVan.ItemsSource = & $maak; $C.cmbAimTot.ItemsSource = & $maak
+  $C.cmbAimVan.SelectedIndex = 0
+  # tot: de laatste periode die al voorbij is (anders de laatste van het jaar, of de eerste als het jaar nog moet beginnen)
+  $vandaag = (Get-Date).Date
+  $af = @(for ($i = 0; $i -lt $ps.Count; $i++) { if ((ConvertFrom-AimDatum $ps[$i].Tot) -lt $vandaag) { $i } })
+  $C.cmbAimTot.SelectedIndex = if ($af.Count) { $af[-1] } else { 0 }
+}
+function Update-AimPeriode {
+  $j = Get-AimJaarSel; $t = $C.cmbAimTot.SelectedItem; if (-not $j -or -not $t) { return }
+  $p = @($j.Perioden | Where-Object { "$($_.Periode)" -eq $t.Code })[0]
+  if ($p) { $C.txtAimPeriode.Text = (ConvertFrom-AimDatum $p.Tot).ToString('MMyy') }
+}
+function Get-AimJaren([switch]$Stil) {
+  $div = "$($C.cmbAimAdmin.SelectedValue)"; if (-not $div) { if (-not $Stil) { Show-Melding 'Kies eerst een Exact-administratie.' }; return }
+  if ($script:Proc) { if (-not $Stil) { Show-Melding 'Er loopt al een verwerking. Wacht tot ze klaar is.' }; return }
+  $script:AimJarenVoor = $div
+  Start-Eol "-AimJaren -AimDivisie $div -Json" {
+    param($json, $code, $err)
+    $f = $json | Where-Object { $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
+    if ($f) { Set-AimResultaat '#FDECEB' '#8C1D17' (T 'Boekjaren ophalen mislukt.') ("$(Convert-EolTekst $f.Fout)" + $(if ($f.Uitleg) { "`n$(T 'Wat te doen:') $($f.Uitleg)" })); return }
+    $j = $json | Where-Object { $_.PSObject.Properties['Jaren'] } | Select-Object -Last 1
+    if (-not $j) { Set-AimResultaat '#FDECEB' '#8C1D17' (T 'Boekjaren ophalen mislukt.') "$err"; return }
+    $script:AimJaren["$($j.Divisie)"] = @($j.Jaren)
+    if ("$($C.cmbAimAdmin.SelectedValue)" -eq "$($j.Divisie)") { Show-AimJaren "$($j.Divisie)" }
+  } 'Boekjaren ophalen uit Exact' -LogVak txtAimLog
+}
+function Set-AimResultaat([string]$bg, [string]$fg, [string]$t, [string]$sub) {
+  $C.bnrAim.Background = Get-Kwast $bg; $C.txtAimResultaat.Foreground = Get-Kwast $fg; $C.txtAimResultaat.Text = $t
+  $C.txtAimResultaatSub.Text = "$sub"; $C.txtAimResultaatSub.Visibility = if ($sub) { 'Visible' } else { 'Collapsed' }
+}
+function Start-Aim {
+  $div = "$($C.cmbAimAdmin.SelectedValue)"; if (-not $div) { throw (T 'Kies eerst een Exact-administratie.') }
+  if (-not $C.txtAimBM.Text.Trim()) { throw (T 'Vul de BM-code van de dealer in (AIM-instellingen voor deze administratie).') }
+  $jaar = $C.cmbAimJaar.SelectedItem; $van = $C.cmbAimVan.SelectedItem; $tot = $C.cmbAimTot.SelectedItem
+  if (-not $jaar -or -not $van -or -not $tot) { throw (T 'Kies het boekjaar en de periodes (klik eventueel op vernieuwen naast de administratie).') }
+  if ([int]$van.Code -gt [int]$tot.Code) { throw (T "'Van periode' ligt na 'Tot en met periode'.") }
+  $per = $C.txtAimPeriode.Text.Trim(); if ($per -notmatch '^\d{4}$') { throw (T "AIM-periode '{0}' moet 4 cijfers zijn (MMJJ, bv. 0326)." $per) }
+  Save-AimInstel -Stil
+  $map = $C.txtAimMap.Text.Trim().TrimEnd('\'); if (-not $map) { $map = Join-Path $Root 'AIM' }
+  Set-AimResultaat '#EEF0F7' '#1F2D6C' (T 'Bezig: {0} ...' (T 'AIM-bestand maken'))
+  foreach ($n in 'btnAimBekijk', 'btnAimExcel', 'btnAimOpen') { $C[$n].IsEnabled = $false }
+  Start-Eol "-Aim -AimDivisie $div -AimJaar $($jaar.Code) -AimVan $($van.Code) -AimTot $($tot.Code) -AimPeriode $per -AimMap $(Quote $map) -Json" {
+    param($json, $code, $err)
+    $f = $json | Where-Object { $_.PSObject.Properties['Fout'] } | Select-Object -Last 1
+    $j = $json | Where-Object { $_.PSObject.Properties['Txt'] } | Select-Object -Last 1
+    if ($f -or -not $j) {
+      $m = if ($f) { "$(Convert-EolTekst $f.Fout)" + $(if ($f.Uitleg) { "`n$(T 'Wat te doen:') $($f.Uitleg)" }) } else { "$err" }
+      Set-AimResultaat '#FDECEB' '#8C1D17' (T 'AIM-bestand maken mislukt.') $m; return
+    }
+    $script:AimLaatste = $j
+    $w = @($j.Waarschuwingen | Where-Object { $_ })
+    $sub = (T '{0} regels, som {1}' $j.Regels ([decimal]$j.Som).ToString('N2', $NL)) + "`n" + $j.Txt + $(if ($w.Count) { "`n" + (T 'LET OP: {0}' ($w -join '; ')) })
+    if ($w.Count) { Set-AimResultaat '#FBF3DD' '#6B4E00' (T 'AIM-bestand gemaakt, met opmerkingen.') $sub }
+    else { Set-AimResultaat '#E3F4EA' '#17683F' (T 'AIM-bestand gemaakt.') $sub }
+    foreach ($n in 'btnAimBekijk', 'btnAimExcel', 'btnAimOpen') { $C[$n].IsEnabled = $true }
+  } 'AIM-bestand maken' -LogVak txtAimLog
+}
+function Read-AimTxt([string]$pad) {   # regels van het AIM-bestand -> rijen (de kop AA.. en voet XX.. apart)
+  $lijnen = [IO.File]::ReadAllLines($pad, [Text.Encoding]::GetEncoding(1252))
+  $rijen = New-Object Collections.Generic.List[object]
+  foreach ($x in $lijnen) {
+    if ($x.Length -lt 35 -or $x -match '^(AA|XX)') { continue }
+    $sl = $x.Substring(0, $x.Length - 23); $b = [decimal]::Parse($x.Substring($x.Length - 23, 22).Trim(), [Globalization.NumberStyles]::Number, $NL)
+    if ($x.EndsWith('-')) { $b = -$b }
+    $rijen.Add([pscustomobject]@{ Sleutel = $sl; Rekening = $sl.Substring(0, [Math]::Min(6, $sl.Length)); Kostenplaats = $(if ($sl.Length -ge 9) { $sl.Substring(6, 3) }); Dagboek = $(if ($sl.Length -ge 12) { $sl.Substring(9) }); Bedrag = $b })
+  }
+  , $rijen.ToArray()
+}
+function Show-AimInhoud {
+  $j = $script:AimLaatste; if (-not $j -or -not (Test-Path -LiteralPath $j.Txt)) { Show-Melding 'Maak eerst een AIM-bestand.'; return }
+  $rijen = Read-AimTxt $j.Txt
+  $som = [decimal]0; foreach ($r in $rijen) { $som += $r.Bedrag }
+  $titel = Split-Path $j.Txt -Leaf
+  $sub = (T 'BM-code {0}, administratie {1}, boekjaar {2} periode {3} t/m {4}' $j.BMCode $j.Divisie $j.Jaar $j.Van $j.Tot) + '  ·  ' + (T '{0} regels, som {1}' $rijen.Count $som.ToString('N2', $NL))
+  $script:AimToon = @{ Rijen = $rijen; Titel = $titel; Sub = $sub }
+  Show-Detail $titel $sub (ConvertTo-Tabel $rijen @('Sleutel', 'Rekening', 'Kostenplaats', 'Dagboek', 'Bedrag')) -Enkel -Afdruk {
+    $t = $script:AimToon; $doc = New-AfdrukDoc $t.Titel @($t.Sub)
+    $kol = @(@((T 'Sleutel'), 3, $false), @((T 'Rekening'), 2, $false), @((T 'Kostenplaats'), 2, $false), @((T 'Dagboek'), 2, $false), @((T 'Bedrag'), 3, $true))
+    $lijst = New-Object Collections.Generic.List[object]
+    foreach ($r in $t.Rijen) { $lijst.Add(@($r.Sleutel, $r.Rekening, $r.Kostenplaats, $r.Dagboek, (Format-AfdrukBedrag $r.Bedrag))) }
+    Add-AfdrukTabel $doc $kol $lijst; $doc
+  }
+}
+$C.cmbAimAdmin.Add_SelectionChanged({ Invoke-Veilig {
+  $div = "$($C.cmbAimAdmin.SelectedValue)"; if (-not $div) { return }
+  Show-AimInstel $div; Show-AimJaren $div
+  if (-not $script:AimJaren.ContainsKey($div) -and $C.tabs.SelectedIndex -eq 3 -and -not $script:Proc) { Get-AimJaren -Stil }
+} })
+$C.cmbAimJaar.Add_SelectionChanged({ Invoke-Veilig { Show-AimPerioden } })
+$C.cmbAimTot.Add_SelectionChanged({ Invoke-Veilig { Update-AimPeriode } })
+$C.btnAimJaren.Add_Click({ Invoke-Veilig { Get-AimJaren } })
+$C.btnAimBewaar.Add_Click({ Invoke-Veilig { Save-AimInstel } })
+$C.btnAimMaak.Add_Click({ Invoke-Veilig { Start-Aim } })
+$C.btnAimBekijk.Add_Click({ Invoke-Veilig { Show-AimInhoud } })
+$C.btnAimOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:AimLaatste.Txt) } })
+$C.btnAimExcel.Add_Click({ Invoke-Veilig { Start-Process $script:AimLaatste.Csv } })
+$C.btnAimMapOpen.Add_Click({ Invoke-Veilig {
+  $m = $C.txtAimMap.Text.Trim(); if (-not $m) { $m = Join-Path $Root 'AIM' }
+  if (-not (Test-Path -LiteralPath $m)) { New-Item -ItemType Directory -Force -Path $m | Out-Null }
+  Start-Process explorer.exe -ArgumentList (Quote $m) } })
+$C.btnAimKiesMap.Add_Click({ Invoke-Veilig {
+  Add-Type -AssemblyName System.Windows.Forms
+  $dlg = New-Object Windows.Forms.FolderBrowserDialog; $dlg.Description = T 'Map voor het AIM-bestand'
+  if ($C.txtAimMap.Text -and (Test-Path -LiteralPath $C.txtAimMap.Text)) { $dlg.SelectedPath = $C.txtAimMap.Text }
+  if ($dlg.ShowDialog() -eq 'OK') { $C.txtAimMap.Text = $dlg.SelectedPath }
+} })
+$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedIndex -eq 3) { Invoke-Veilig {
+  Show-AimAdmins
+  $div = "$($C.cmbAimAdmin.SelectedValue)"; if ($div -and -not $script:AimJaren.ContainsKey($div) -and -not $script:Proc) { Get-AimJaren -Stil }
+} } })
+
 # ================================================================= taal
 # Taal wijzigen = instellingen bewaren (wat op het scherm staat), Taal in eol_instellingen.psd1 zetten en het
 # programma opnieuw starten (alle teksten worden bij het opbouwen van het venster vertaald).
@@ -2133,10 +2388,16 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'meer') { Get-Bestanden; Wait-Gui; foreach ($r in $script:Rijen) { $r.Kies = ($env:EOL_GUI_TEST -notmatch 'acc' -or $r.Soort -eq 'ACC') }; Show-Inhoud; Wait-Gui }   # alle (of alle ACC) aangevinkt
-  elseif ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
+  elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch '^aim') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
+  if ($env:EOL_GUI_TEST -match '^aim') {   # AIM-tabblad: boekjaren ophalen (bij het openen), bestand maken, eventueel inhoud/afdruk
+    $C.tabs.SelectedIndex = 3; Wait-Gui; Wait-Gui
+    if ($env:EOL_GUI_PERIODE) { $v, $t = $env:EOL_GUI_PERIODE -split '-'; $C.cmbAimVan.SelectedIndex = [int]$v - 1; $C.cmbAimTot.SelectedIndex = [int]$t - 1 }
+    if ($env:EOL_GUI_TEST -match 'maak|bekijk|afdruk') { Start-Aim; Wait-Gui; Wait-Gui }
+    if ($env:EOL_GUI_TEST -match 'bekijk|afdruk') { Show-AimInhoud }
+  }
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
     $uit = foreach ($k in 'Ja', 'Nee', 'Esc') { $script:DlgKlik = $k; "$k=$(Show-Dialoog -Kop 'Test' -Tekst 'klik' -Ja 'Ja' -Nee 'Nee')" }

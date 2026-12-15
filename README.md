@@ -24,6 +24,7 @@ Dezelfde handleiding opent in het programma via **Instellingen > 2. Exact Online
 | `scripts/installeer_eol.ps1` + `Installeer.cmd` | Installatievenster (taalkeuze, bijwerken van een bestaande installatie) naar `C:\Tools\<Klant>EOL` + snelkoppeling op het bureaublad |
 | `scripts/eol_taal.ps1` | Vertalingen NL/FR/EN (programma, foutuitleg, mail, installer). Taal = `Taal` in `eol_instellingen.psd1`, te kiezen bij installatie en in het programma. Logboeken blijven Nederlands. Bestand UTF-8 **met BOM** houden |
 | `scripts/eol_installatie.ps1` | Registratie per Windows-gebruiker (HKCU, geen admin): installatiepad + vermelding in Instellingen > Apps met versie en Verwijderen |
+| `scripts/eol_aim.ps1` | AIM-rapportering (Volvo, **in test op de branch `dev`**): saldi uit Exact naar `AIM_<BM-code>_<MMJJ>.TXT` (formaat van de oude EOLtoGDS-tool) + CSV voor de Excel-rapportering. Tabblad AIM-rapport in het programma, of `eol_koppeling.ps1 -Aim` |
 | `scripts/DmsAuth.ps1` | Gedeeld: share verbinden met eigen gebruiker (fout 1219), mail |
 | `scripts/maak_taak_eol.ps1` | Geplande taak |
 | `scripts/zet_sharewachtwoord.ps1` | Share-wachtwoord zonder GUI |
@@ -35,6 +36,15 @@ Dezelfde handleiding opent in het programma via **Instellingen > 2. Exact Online
 
 De instellingen per klant (`klant.psd1`) staan **niet** in deze repo: ze worden bij de klant bewaard en lokaal in `klanten/` (genegeerd door git).
 
+## AIM-rapport (Volvo) - in test
+
+Vervangt het AIM-deel van de oude EOLtoGDS-tool. Enkel lezen in Exact, er wordt niets geboekt.
+
+- Instellingen per Exact-administratie (tabblad AIM-rapport, bewaard in `eol_instellingen.psd1` als `AimAdmins`): BM-code, dagboeken INI/CLA/CON, sleutellengte (12), munt (EUR).
+- Gegevens: `financial/ReportingBalance` (saldi per rekening/kostenplaats/periode) en voor rekeningen 8xxxxx `bulk/Financial/TransactionLines` (dagboek nodig).
+- Sleutel per regel, zoals de oude tool: beginsaldo (type 10/328) en rekeningen 1-5 = `<rekening>XXXXXX`; 8xxxxx = `<rekening><kp|XXX><INI|CLA|CON|G/L>`; andere = `<rekening><kp|XXX>XXX` (kp = eerste 3 tekens van de kostenplaats).
+- Bestand (ANSI): `AA<BM> <MMJJ> ,<sleutellengte><munt>`, regels `<sleutel><bedrag 22 rechts, 1.234,56><teken - of spatie>`, `XX<BM> <MMJJ>`. Debet = positief.
+- Opdrachtregel: `.\eol_koppeling.ps1 -AimJaren -AimDivisie 123456` en `.\eol_koppeling.ps1 -Aim -AimDivisie 123456 -AimJaar 2026 -AimVan 1 -AimTot 9 [-AimPeriode 0326] [-AimMap D:\AIM]`
 ## Geheimen
 
 Nooit in deze repo. Client secret, Exact-tokens en share-wachtwoord staan DPAPI-versleuteld in `%APPDATA%\DmsAgent\<prefix>-eol.xml` / `<prefix>-share.xml` van de Windows-gebruiker op de server (enkel daar leesbaar). Instellingen die via het programma gewijzigd worden, gaan naar `eol_instellingen.psd1` naast `klant.psd1` (niet in git).
