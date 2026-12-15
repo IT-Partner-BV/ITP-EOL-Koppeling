@@ -125,7 +125,8 @@ function Get-FoutUitleg([string]$m) {
     @('[Pp]eriode .* (afgesloten|geblokkeerd)|afgesloten periode', 'De boekperiode is afgesloten in Exact. Heropen de periode of boek in een open periode.'),
     @('niet in evenwicht|klantregel .* <> som', 'De boeking uit het DMS is niet in evenwicht (debet <> credit). Dit moet in het DMS/GDS-bestand rechtgezet worden (contact Volvo).'),
     @('Kon het bestand niet lezen', 'Het bestand van GDS is beschadigd of onvolledig. Laat het opnieuw aanmaken in GDS (of vraag het na bij Volvo) en verwerk het dan opnieuw.'),
-    @('Postcode|postcode', 'De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
+    @('Ongeldige referentie: (Land|Provincie)', 'Exact kent het land (of de provincie) van de klant niet. Kijk de landcode van de klant na in het DMS (2 letters, bv. BE of FR) en verwerk het bestand opnieuw.'),
+    @('Postcode|postcode','De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
     @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
     @('^(?![\s\S]*niet meer geldig)[\s\S]*(token|aanmelding|invalid_grant|HTTP 401)', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Instellingen > 3. Aanmelden bij Exact en meld opnieuw aan.'),
     @('nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
@@ -696,9 +697,28 @@ function Add-Register([string]$soort, [string]$sleutel, [string]$id, [string]$be
 }
 
 # ============================================================== Verwerken
+# Landcode zoals Exact ze wil: ISO 3166 met 2 letters (BE, FR, ...). Het DMS geeft soms 3 letters (FRA), een autocode (F, B, D)
+# of niets. Leeg of onbekend -> $null: dan wordt het land niet meegestuurd (Exact: "Ongeldige referentie: Land" + "Provincie").
+$script:LandIso3 = $null
+$script:LandAuto = @{ A = 'AT'; B = 'BE'; D = 'DE'; E = 'ES'; F = 'FR'; I = 'IT'; L = 'LU'; P = 'PT'; S = 'SE'; H = 'HU'; N = 'NO'; UK = 'GB'; EL = 'GR'; GR = 'GR'; CZ = 'CZ'; RO = 'RO'; PL = 'PL'; NL = 'NL'; CH = 'CH'; DK = 'DK'; IRL = 'IE'; FIN = 'FI'; GB = 'GB' }
+function Get-EolLand([string]$c) {
+  $c = "$c".Trim().ToUpper(); if (-not $c) { return $null }
+  if ($script:LandAuto.ContainsKey($c)) { return $script:LandAuto[$c] }
+  if ($c.Length -eq 2) { try { $null = New-Object Globalization.RegionInfo $c; return $c } catch { return $null } }
+  if ($c.Length -eq 3) {
+    if ($null -eq $script:LandIso3) {
+      $script:LandIso3 = @{}
+      foreach ($cu in [Globalization.CultureInfo]::GetCultures('SpecificCultures')) { try { $r = New-Object Globalization.RegionInfo $cu.Name; $script:LandIso3[$r.ThreeLetterISORegionName.ToUpper()] = $r.TwoLetterISORegionName.ToUpper() } catch {} }
+    }
+    return $script:LandIso3[$c]
+  }
+  $null
+}
 function Get-AccountBody($a) {
   $b = [ordered]@{ Name = $a.Name; Phone = $a.Phone; Fax = $a.Fax; Blocked = $a.Blocked; IsSales = $a.IsSales; VATNumber = $a.VATNumber
-                   AddressLine1 = $a.AddressLine1; AddressLine2 = $a.AddressLine2; AddressLine3 = $a.AddressLine3; Postcode = $a.Postcode; City = $a.City; Country = $a.Country }
+                   AddressLine1 = $a.AddressLine1; AddressLine2 = $a.AddressLine2; AddressLine3 = $a.AddressLine3; Postcode = $a.Postcode; City = $a.City }
+  $land = Get-EolLand $a.Country
+  if ($land) { $b.Country = $land }
   if ($a.IsSupplier) { $b.IsSupplier = $true }
   if ($a.Status) { $b.Status = $a.Status }
   if ($a.SearchCode) { $b.SearchCode = $a.SearchCode }
@@ -711,6 +731,7 @@ function Invoke-AccBestand($f) {
   $klanten = @(Read-AccBestand $f.FullName); Write-Stap $f.Name 0 $klanten.Count 'klant'
   foreach ($a in $klanten) {
     $n++; if ($n % 5 -eq 0) { Write-Stap $f.Name $n $klanten.Count 'klant' }
+    $body = $null
     try {
       if (-not $a.Code -or -not $a.Name) { throw 'code of naam ontbreekt' }
       if ($Offline) { continue }
@@ -726,8 +747,14 @@ function Invoke-AccBestand($f) {
       $body = Get-AccountBody $a
       if ($bvWeg) { $body.Remove('PaymentConditionSales')
         Write-Host "  LET OP klant $($a.Code) $($a.Name): betalingsvoorwaarde '$bvWeg' uit het DMS bestaat niet in administratie $Divisie; de betalingsvoorwaarde in Exact blijft ongewijzigd" -ForegroundColor Yellow }
+      if (-not $body.Contains('Country')) {
+        $wat = if ("$($a.Country)".Trim()) { "landcode '$("$($a.Country)".Trim())' uit het DMS is onbekend" } else { 'geen land in het bestand' }
+        Write-Host "  LET OP klant $($a.Code) $($a.Name): $wat; het land in Exact blijft ongewijzigd" -ForegroundColor Yellow
+      }
       $bestaand = $null
       if ($id -and $script:KlantInfo) { $bestaand = $script:KlantInfo[$a.Code.Trim()]; if (-not $bestaand -and $a.Code.TrimStart('0')) { $bestaand = $script:KlantInfo[$a.Code.TrimStart('0')] } }
+      # Ander land dan in Exact: de provincie in Exact hoort bij het oude land en wordt dan ongeldig -> leegmaken.
+      if ($bestaand -and $body.Contains('Country') -and "$($bestaand.Country)".Trim() -and "$($bestaand.Country)".Trim() -ne $body.Country) { $body.State = $null }
       $gelijk = $id -and (Test-KlantGelijk $body $bestaand)
       if ($Proef) { Write-Host "  (proef) klant $($a.Code) $($a.Name): $(if ($gelijk) { 'ongewijzigd' } elseif ($id) { 'bijwerken' } else { 'NIEUW aanmaken' })"; if (-not $id) { $script:Klanten[$a.Code] = "<nieuw $($a.Code)>" }; continue }
       if ($gelijk) { Write-Host "  klant $($a.Code) $($a.Name): ongewijzigd" -ForegroundColor DarkGray; continue }
@@ -737,7 +764,9 @@ function Invoke-AccBestand($f) {
         if ($null -ne $script:KlantInfo) { $nw = [pscustomobject]$body; $nw | Add-Member ID $id -Force; $script:KlantInfo[$a.Code.Trim()] = $nw } }
       Add-Register 'Klant' "$Voor$($a.Code)" $id $f.Name $hoe
       Write-Host "  klant $($a.Code) $($a.Name): $hoe"
-    } catch { $fout++; Add-Fout $f.Name "Klant" "$($a.Code) $($a.Name)" $_.Exception.Message; Write-Host "  FOUT klant $($a.Code): $($_.Exception.Message)" -ForegroundColor Red }
+    } catch { $fout++; $m = $_.Exception.Message
+      if ($m -match 'Ongeldige referentie: (Land|Provincie)') { $m += " (land in het bestand: '$("$($a.Country)".Trim())'$(if ($body -and $body.Contains('Country')) { ", naar Exact: '$($body.Country)'" }))" }
+      Add-Fout $f.Name "Klant" "$($a.Code) $($a.Name)" $m; Write-Host "  FOUT klant $($a.Code): $m" -ForegroundColor Red }
   }
   Write-Host "  $n klanten, $fout fout(en) $(Get-Duur $sw $n0 $t0)"
   return $fout
