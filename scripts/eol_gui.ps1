@@ -334,7 +334,7 @@ $HoofdXaml = @'
 
   <TabControl x:Name="tabs">
    <!-- ============================================================ VERWERKEN -->
-   <TabItem Header="Verwerken">
+   <TabItem x:Name="tabVerwerken" Header="Verwerken">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="10"/><RowDefinition Height="290" MinHeight="150"/></Grid.RowDefinitions>
      <Border x:Name="bnrWelkom" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,12">
@@ -436,8 +436,139 @@ $HoofdXaml = @'
     </Grid>
    </TabItem>
 
+   <!-- ============================================================ AIM-RAPPORT (Volvo) -->
+   <TabItem x:Name="tabAim" Header="AIM-rapport">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,6,0">
+       <Border Style="{StaticResource Kaart}">
+        <StackPanel>
+         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-bestand maken"/>
+         <TextBlock Style="{StaticResource Uitleg}" Text="Saldi per grootboekrekening, kostenplaats en dagboek uit Exact Online in het AIM-formaat van Volvo (AIM_&lt;BM-code&gt;_&lt;periode&gt;.TXT), zoals de oude EOLtoGDS-tool. Er wordt enkel gelezen in Exact: niets geboekt of gewijzigd. Naast het TXT-bestand komt een CSV om in de rapportering (Excel, blad AIM extract) te plakken."/>
+         <TextBlock Style="{StaticResource Lbl}" Text="Exact-administratie"/>
+         <DockPanel>
+          <Button x:Name="btnAimJaren" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" ToolTip="Boekjaren en periodes opnieuw ophalen uit Exact"><TextBlock Style="{StaticResource Ico}" Text="&#xE72C;" Margin="0"/></Button>
+          <ComboBox x:Name="cmbAimAdmin" DisplayMemberPath="Tekst" SelectedValuePath="Code" VerticalContentAlignment="Center"/>
+         </DockPanel>
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="Boekjaar"/><ComboBox x:Name="cmbAimJaar" DisplayMemberPath="Tekst"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Van periode"/><ComboBox x:Name="cmbAimVan" DisplayMemberPath="Tekst"/></StackPanel>
+          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Tot en met periode"/><ComboBox x:Name="cmbAimTot" DisplayMemberPath="Tekst"/></StackPanel>
+         </Grid>
+         <TextBlock Style="{StaticResource Lbl}" Text="AIM-periode in het bestand (MMJJ)"/>
+         <TextBox x:Name="txtAimPeriode" Width="120" HorizontalAlignment="Left"/>
+         <TextBlock x:Name="lblAimPeriode" Style="{StaticResource Uitleg}" Margin="0,4,0,0" Text="Standaard maand en jaar van het einde van de laatste periode (bv. 31-03-2026 = 0326)."/>
+         <TextBlock Style="{StaticResource Lbl}" Text="Map voor het AIM-bestand"/>
+         <DockPanel>
+          <Button x:Name="btnAimKiesMap" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" Content="Bladeren"/>
+          <TextBox x:Name="txtAimMap"/>
+         </DockPanel>
+         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+          <Button x:Name="btnAimMaak" Style="{StaticResource Primair}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="AIM-bestand maken"/></StackPanel></Button>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Kaart}">
+        <StackPanel>
+         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-instellingen voor deze administratie"/>
+         <TextBlock Style="{StaticResource Uitleg}" Text="De BM-code van de dealer bij Volvo en de Exact-dagboeken waarvan de boekingen op rekeningen 8xxxxx apart moeten staan (INI, CLA, CON). Andere dagboeken komen als G/L in het bestand."/>
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="BM-code"/><TextBox x:Name="txtAimBM"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Sleutellengte"/><TextBox x:Name="txtAimSleutel"/></StackPanel>
+          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Munt"/><TextBox x:Name="txtAimMunt"/></StackPanel>
+          <StackPanel Grid.Row="1"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek INI"/><TextBox x:Name="txtAimINI"/></StackPanel>
+          <StackPanel Grid.Row="1" Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CLA"/><TextBox x:Name="txtAimCLA"/></StackPanel>
+          <StackPanel Grid.Row="1" Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CON"/><TextBox x:Name="txtAimCON"/></StackPanel>
+         </Grid>
+         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button x:Name="btnAimBewaar" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="AIM-instellingen opslaan"/></StackPanel></Button>
+          <TextBlock x:Name="lblAimBewaard" VerticalAlignment="Center" Foreground="#17683F"/>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+     <Grid Grid.Column="2">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource Kaart}" Padding="0">
+       <DockPanel>
+        <Border x:Name="bnrAim" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
+         <StackPanel>
+          <TextBlock x:Name="txtAimResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier nadat het AIM-bestand gemaakt is."/>
+          <TextBlock x:Name="txtAimResultaatSub" FontSize="12" Foreground="#5C6379" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+         </StackPanel>
+        </Border>
+        <WrapPanel Margin="12,10,12,4">
+         <Button x:Name="btnAimBekijk" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
+         <Button x:Name="btnAimExcel" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" ToolTip="De CSV (sleutel;bedrag) openen, om in de rapportering te plakken"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="CSV openen"/></StackPanel></Button>
+         <Button x:Name="btnAimOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" Content="TXT openen"/>
+         <Button x:Name="btnAimMapOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" Content="Map openen"/>
+        </WrapPanel>
+       </DockPanel>
+      </Border>
+      <Border Grid.Row="1" Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="VERLOOP" Foreground="#C9CFE6" FontSize="11" FontWeight="SemiBold" Margin="14,10,0,4"/>
+        <TextBox x:Name="txtAimLog" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,10,10"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </Grid>
+   </TabItem>
+
+   <!-- ============================================================ KREDIETCONTROLE (Exact -> GDS, "EOL to GDS" van de oude tool) -->
+   <TabItem x:Name="tabKrediet" Header="Kredietcontrole (naar GDS)">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,6,0">
+       <Border Style="{StaticResource Kaart}">
+        <StackPanel>
+         <TextBlock Style="{StaticResource KaartTitel}" Text="Kredietcontrole naar GDS"/>
+         <TextBlock Style="{StaticResource Uitleg}" Text="Zoals de knop 'EOL to GDS' van de oude tool: per klant de kredietlimiet en het openstaande saldo uit Exact Online naar de GDS-share, zodat Volvo/GDS het krediet van de klant kan controleren. Er komt een Creditcheck.txt (formaat van de oude tool) en een XML-bestand. Er wordt enkel gelezen in Exact."/>
+         <TextBlock Style="{StaticResource Lbl}" Text="Map op de GDS-share voor de kredietcontrole (bv. \\server\...\eol\credit)"/>
+         <TextBox x:Name="txtKredietMap"/>
+         <TextBlock Style="{StaticResource Uitleg}" Margin="0,4,0,0" Text="Leeg = er gaat niets naar GDS. Na een verwerking wordt de kredietcontrole ook automatisch één keer per dag gestuurd."/>
+         <WrapPanel Margin="0,12,0,-6">
+          <Button x:Name="btnKredietBewaar" Style="{StaticResource Knop}" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="Map opslaan"/></StackPanel></Button>
+          <Button x:Name="btnKredietProef" Style="{StaticResource Knop}" Margin="0,0,8,6" ToolTip="Bestanden maken in de map werk van het programma, niet naar GDS"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9D9;"/><TextBlock Text="Proef (niet naar GDS)"/></StackPanel></Button>
+          <Button x:Name="btnKredietStuur" Style="{StaticResource Primair}" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE898;"/><TextBlock Text="Kredietcontrole naar GDS sturen"/></StackPanel></Button>
+         </WrapPanel>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+     <Grid Grid.Column="2">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource Kaart}" Padding="0">
+       <DockPanel>
+        <Border x:Name="bnrKrediet" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
+         <StackPanel>
+          <TextBlock x:Name="txtKredietResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier na een proef of na het sturen."/>
+          <TextBlock x:Name="txtKredietResultaatSub" FontSize="12" Foreground="#5C6379" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+         </StackPanel>
+        </Border>
+        <WrapPanel Margin="12,10,12,4">
+         <Button x:Name="btnKredietBekijk" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
+         <Button x:Name="btnKredietMapOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" Content="Map openen"/>
+        </WrapPanel>
+       </DockPanel>
+      </Border>
+      <Border Grid.Row="1" Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
+       <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="VERLOOP" Foreground="#C9CFE6" FontSize="11" FontWeight="SemiBold" Margin="14,10,0,4"/>
+        <TextBox x:Name="txtKredietLog" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,10,10"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
+       </DockPanel>
+      </Border>
+     </Grid>
+    </Grid>
+   </TabItem>
    <!-- ============================================================ INSTELLINGEN -->
-   <TabItem Header="Instellingen">
+   <TabItem x:Name="tabInstellingen" Header="Instellingen">
     <DockPanel>
      <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
       <DockPanel LastChildFill="False">
@@ -565,7 +696,7 @@ $HoofdXaml = @'
    </TabItem>
 
    <!-- ============================================================ LOGBOEK -->
-   <TabItem Header="Logboek">
+   <TabItem x:Name="tabLogboek" Header="Logboek">
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Border Style="{StaticResource Kaart}" Padding="0" Margin="0">
@@ -584,89 +715,6 @@ $HoofdXaml = @'
     </Grid>
    </TabItem>
 
-   <!-- ============================================================ AIM-RAPPORT (Volvo) -->
-   <TabItem Header="AIM-rapport">
-    <Grid>
-     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <ScrollViewer VerticalScrollBarVisibility="Auto">
-      <StackPanel Margin="0,0,6,0">
-       <Border Style="{StaticResource Kaart}">
-        <StackPanel>
-         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-bestand maken"/>
-         <TextBlock Style="{StaticResource Uitleg}" Text="Saldi per grootboekrekening, kostenplaats en dagboek uit Exact Online in het AIM-formaat van Volvo (AIM_&lt;BM-code&gt;_&lt;periode&gt;.TXT), zoals de oude EOLtoGDS-tool. Er wordt enkel gelezen in Exact: niets geboekt of gewijzigd. Naast het TXT-bestand komt een CSV om in de rapportering (Excel, blad AIM extract) te plakken."/>
-         <TextBlock Style="{StaticResource Lbl}" Text="Exact-administratie"/>
-         <DockPanel>
-          <Button x:Name="btnAimJaren" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" ToolTip="Boekjaren en periodes opnieuw ophalen uit Exact"><TextBlock Style="{StaticResource Ico}" Text="&#xE72C;" Margin="0"/></Button>
-          <ComboBox x:Name="cmbAimAdmin" DisplayMemberPath="Tekst" SelectedValuePath="Code" VerticalContentAlignment="Center"/>
-         </DockPanel>
-         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
-          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="Boekjaar"/><ComboBox x:Name="cmbAimJaar" DisplayMemberPath="Tekst"/></StackPanel>
-          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Van periode"/><ComboBox x:Name="cmbAimVan" DisplayMemberPath="Tekst"/></StackPanel>
-          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Tot en met periode"/><ComboBox x:Name="cmbAimTot" DisplayMemberPath="Tekst"/></StackPanel>
-         </Grid>
-         <TextBlock Style="{StaticResource Lbl}" Text="AIM-periode in het bestand (MMJJ)"/>
-         <TextBox x:Name="txtAimPeriode" Width="120" HorizontalAlignment="Left"/>
-         <TextBlock x:Name="lblAimPeriode" Style="{StaticResource Uitleg}" Margin="0,4,0,0" Text="Standaard maand en jaar van het einde van de laatste periode (bv. 31-03-2026 = 0326)."/>
-         <TextBlock Style="{StaticResource Lbl}" Text="Map voor het AIM-bestand"/>
-         <DockPanel>
-          <Button x:Name="btnAimKiesMap" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="8,0,0,0" Content="Bladeren"/>
-          <TextBox x:Name="txtAimMap"/>
-         </DockPanel>
-         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-          <Button x:Name="btnAimMaak" Style="{StaticResource Primair}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="AIM-bestand maken"/></StackPanel></Button>
-         </StackPanel>
-        </StackPanel>
-       </Border>
-       <Border Style="{StaticResource Kaart}">
-        <StackPanel>
-         <TextBlock Style="{StaticResource KaartTitel}" Text="AIM-instellingen voor deze administratie"/>
-         <TextBlock Style="{StaticResource Uitleg}" Text="De BM-code van de dealer bij Volvo en de Exact-dagboeken waarvan de boekingen op rekeningen 8xxxxx apart moeten staan (INI, CLA, CON). Andere dagboeken komen als G/L in het bestand."/>
-         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <StackPanel><TextBlock Style="{StaticResource Lbl}" Text="BM-code"/><TextBox x:Name="txtAimBM"/></StackPanel>
-          <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Sleutellengte"/><TextBox x:Name="txtAimSleutel"/></StackPanel>
-          <StackPanel Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Munt"/><TextBox x:Name="txtAimMunt"/></StackPanel>
-          <StackPanel Grid.Row="1"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek INI"/><TextBox x:Name="txtAimINI"/></StackPanel>
-          <StackPanel Grid.Row="1" Grid.Column="2"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CLA"/><TextBox x:Name="txtAimCLA"/></StackPanel>
-          <StackPanel Grid.Row="1" Grid.Column="4"><TextBlock Style="{StaticResource Lbl}" Text="Dagboek CON"/><TextBox x:Name="txtAimCON"/></StackPanel>
-         </Grid>
-         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-          <Button x:Name="btnAimBewaar" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE74E;"/><TextBlock Text="AIM-instellingen opslaan"/></StackPanel></Button>
-          <TextBlock x:Name="lblAimBewaard" VerticalAlignment="Center" Foreground="#17683F"/>
-         </StackPanel>
-        </StackPanel>
-       </Border>
-      </StackPanel>
-     </ScrollViewer>
-     <Grid Grid.Column="2">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-      <Border Style="{StaticResource Kaart}" Padding="0">
-       <DockPanel>
-        <Border x:Name="bnrAim" DockPanel.Dock="Top" Padding="14,11" CornerRadius="6,6,0,0" Background="#EEF0F7">
-         <StackPanel>
-          <TextBlock x:Name="txtAimResultaat" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#5C6379" Text="Het resultaat verschijnt hier nadat het AIM-bestand gemaakt is."/>
-          <TextBlock x:Name="txtAimResultaatSub" FontSize="12" Foreground="#5C6379" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-         </StackPanel>
-        </Border>
-        <WrapPanel Margin="12,10,12,4">
-         <Button x:Name="btnAimBekijk" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE890;"/><TextBlock Text="Inhoud bekijken"/></StackPanel></Button>
-         <Button x:Name="btnAimExcel" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" ToolTip="De CSV (sleutel;bedrag) openen, om in de rapportering te plakken"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE9F9;"/><TextBlock Text="CSV openen"/></StackPanel></Button>
-         <Button x:Name="btnAimOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" IsEnabled="False" Content="TXT openen"/>
-         <Button x:Name="btnAimMapOpen" Style="{StaticResource Knop}" Margin="0,0,8,6" Content="Map openen"/>
-        </WrapPanel>
-       </DockPanel>
-      </Border>
-      <Border Grid.Row="1" Style="{StaticResource Kaart}" Margin="0" Padding="0" Background="#1F2D6C" BorderBrush="#1F2D6C">
-       <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="VERLOOP" Foreground="#C9CFE6" FontSize="11" FontWeight="SemiBold" Margin="14,10,0,4"/>
-        <TextBox x:Name="txtAimLog" Background="Transparent" Foreground="#EEF0F7" BorderThickness="0" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,10,10"><TextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Foreground" Value="#8E9AD0"/></Style><SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/></TextBox.Resources></TextBox>
-       </DockPanel>
-      </Border>
-     </Grid>
-    </Grid>
-   </TabItem>
   </TabControl>
  </DockPanel>
 </Window>
@@ -1126,7 +1174,7 @@ function Start-Eol([string]$argumenten, [scriptblock]$klaar, [string]$wat, [swit
   $script:Timer.Start()
 }
 function Set-Bezig([bool]$b, [string]$wat) {
-  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnBewerk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar', 'btnAimMaak', 'btnAimJaren') { $C[$n].IsEnabled = -not $b }
+  foreach ($n in 'btnOphalen', 'btnProef', 'btnUpload', 'btnBekijk', 'btnBewerk', 'btnShareTest', 'btnKoppel', 'btnAdmins', 'btnBewaar', 'btnAimMaak', 'btnAimJaren', 'btnKredietProef', 'btnKredietStuur') { $C[$n].IsEnabled = -not $b }
   $C.btnStop.Visibility = if ($b) { 'Visible' } else { 'Collapsed' }
   $W.Cursor = if ($b) { [Windows.Input.Cursors]::AppStarting } else { $null }
   Set-Voet $(if ($b) { T 'Bezig: {0} ...' $wat } else { T 'Klaar.' })
@@ -2098,7 +2146,7 @@ $script:UpdateTimer.Add_Tick({ if (-not $script:NieuweRelease) { try { Test-Upda
 $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
 $C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
 function Show-ShareInstelling {
-  $C.tabs.SelectedIndex = 1
+  $C.tabs.SelectedItem = $C.tabInstellingen
   # cursor in het eerste veld dat nog ingevuld moet worden
   $script:FocusVeld = @(Get-ShareOntbreekt | Where-Object { -not ($_.Veld -ne 'pwdShare' -and $C[$_.Veld].Text) })[0].Veld
   if ($script:FocusVeld) { [void]$W.Dispatcher.BeginInvoke([action] { $f = $C[$script:FocusVeld]; [void]$f.Focus(); $f.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
@@ -2137,7 +2185,7 @@ $C.txtSharePw.Add_TextChanged({
   if ($null -ne $script:PwBewaard -and $C.txtSharePw.Text -ceq $script:PwBewaard) { $C.pwdShare.Clear() } else { $C.pwdShare.Password = $C.txtSharePw.Text }
 })
 $C.btnSharePwOog.Add_Click({ Invoke-Veilig { Set-SharePwZicht ($C.txtSharePw.Visibility -ne 'Visible') } })
-$C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
+$C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedItem = $C.tabVerwerken; Get-Bestanden } })
 $C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
 $C.btnKoppel.Add_Click({ Invoke-Veilig { Invoke-Koppelen } })
 $C.btnAdmins.Add_Click({ Invoke-Veilig {
@@ -2148,7 +2196,7 @@ $C.btnAdmins.Add_Click({ Invoke-Veilig {
     if ($f) {
       Update-Status
       $txt = "$(Convert-EolTekst $f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`n$(T 'Wat te doen:') $($f.Uitleg)" })
-      if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+      if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedItem = $C.tabInstellingen; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
       return
     }
     $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
@@ -2168,7 +2216,7 @@ $C.btnLogsVernieuw.Add_Click({ Update-Logs })
 $C.btnLogsMap.Add_Click({ Start-Process explorer.exe -ArgumentList (Quote (Join-Path $Root 'logs')) })
 $C.btnRegister.Add_Click({ Invoke-Veilig { $p = Join-Path $Root 'archief\eol_geboekt.csv'; if (Test-Path $p) { Start-Process $p } else { Show-Melding 'Nog niets geboekt.' } } })
 $C.lstLogs.Add_SelectionChanged({ $it = $C.lstLogs.SelectedItem; if ($it) { try { $C.txtLogInhoud.Text = Get-Content $it.Tag -Raw } catch { $C.txtLogInhoud.Text = $_.Exception.Message } } })
-$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedIndex -eq 2) { Update-Logs } })
+$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedItem -eq $C.tabLogboek) { Update-Logs } })
 $W.Add_Closing({
   if ($script:Proc -and -not $script:UpdateBezig) {
     if (-not (Show-Dialoog -Titel 'Afsluiten' -Soort Warning -Kop 'Er loopt nog een verwerking' -Tekst 'Als je het programma nu sluit, wordt de verwerking gestopt. Wat al verwerkt is, blijft in Exact Online staan.' -Ja 'Toch afsluiten' -Nee 'Annuleren' -GeenStandaard)) { $_.Cancel = $true; return }
@@ -2321,7 +2369,7 @@ function Show-AimInhoud {
 $C.cmbAimAdmin.Add_SelectionChanged({ Invoke-Veilig {
   $div = "$($C.cmbAimAdmin.SelectedValue)"; if (-not $div) { return }
   Show-AimInstel $div; Show-AimJaren $div
-  if (-not $script:AimJaren.ContainsKey($div) -and $C.tabs.SelectedIndex -eq 3 -and -not $script:Proc) { Get-AimJaren -Stil }
+  if (-not $script:AimJaren.ContainsKey($div) -and $C.tabs.SelectedItem -eq $C.tabAim -and -not $script:Proc) { Get-AimJaren -Stil }
 } })
 $C.cmbAimJaar.Add_SelectionChanged({ Invoke-Veilig { Show-AimPerioden } })
 $C.cmbAimTot.Add_SelectionChanged({ Invoke-Veilig { Update-AimPeriode } })
@@ -2341,10 +2389,73 @@ $C.btnAimKiesMap.Add_Click({ Invoke-Veilig {
   if ($C.txtAimMap.Text -and (Test-Path -LiteralPath $C.txtAimMap.Text)) { $dlg.SelectedPath = $C.txtAimMap.Text }
   if ($dlg.ShowDialog() -eq 'OK') { $C.txtAimMap.Text = $dlg.SelectedPath }
 } })
-$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedIndex -eq 3) { Invoke-Veilig {
+$C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedItem -eq $C.tabAim) { Invoke-Veilig {
   Show-AimAdmins
   $div = "$($C.cmbAimAdmin.SelectedValue)"; if ($div -and -not $script:AimJaren.ContainsKey($div) -and -not $script:Proc) { Get-AimJaren -Stil }
 } } })
+
+# ================================================================= Kredietcontrole (Exact -> GDS)
+# eol_koppeling.ps1 -Krediet [-Proef] -Json: Creditcheck.txt (formaat oude tool) + CRE_*.XML in EolKredietMap (proef: werk\).
+$script:KredietLaatste = @()
+function Save-KredietMap {
+  $h = @{}; if (Test-Path $InstBestand) { $o = Import-PowerShellDataFile $InstBestand; foreach ($k in $o.Keys) { $h[$k] = $o[$k] } }
+  $h.EolKredietMap = $C.txtKredietMap.Text.Trim().TrimEnd('\')
+  Save-InstellingenBestand $h
+}
+function Set-KredietResultaat([string]$bg, [string]$fg, [string]$t, [string]$sub) {
+  $C.bnrKrediet.Background = Get-Kwast $bg; $C.txtKredietResultaat.Foreground = Get-Kwast $fg; $C.txtKredietResultaat.Text = $t
+  $C.txtKredietResultaatSub.Text = "$sub"; $C.txtKredietResultaatSub.Visibility = if ($sub) { 'Visible' } else { 'Collapsed' }
+}
+function Start-Krediet([switch]$Proef) {
+  Save-KredietMap
+  if (-not $Proef) {
+    if (-not $script:Cfg.EolKredietMap) { throw (T 'Vul eerst de map op de GDS-share voor de kredietcontrole in.') }
+    $ok = Show-Dialoog -Titel 'Kredietcontrole naar GDS' -Soort Upload -Kop 'Kredietcontrole naar GDS sturen?' `
+      -Tekst (T 'De kredietlimiet en het openstaande saldo van alle klanten worden uit Exact gehaald en in deze map op de GDS-share gezet:') -Lijst @(, @("$($script:Cfg.EolKredietMap)", '')) `
+      -Voetnoot 'Creditcheck.txt wordt telkens overschreven. In Exact wordt niets gewijzigd.' -Ja 'Sturen' -Nee 'Annuleren' -GeenStandaard
+    if (-not $ok) { return }
+  }
+  $C.btnKredietBekijk.IsEnabled = $false; $C.btnKredietMapOpen.IsEnabled = $false
+  Set-KredietResultaat '#EEF0F7' '#1F2D6C' (T 'Bezig: {0} ...' (T 'Kredietcontrole'))
+  Start-Eol "-Krediet -Json$(if ($Proef) { ' -Proef' })" {
+    param($json, $code, $err)
+    $res = @($json | Where-Object { $_.PSObject.Properties['Krediet'] })
+    $script:KredietLaatste = $res
+    if (-not $res.Count -or $code) {
+      $m = (@($C.txtKredietLog.Text -split "`r?`n" | Where-Object { $_ -match 'FOUT|overgeslagen' }) | Select-Object -Last 3) -join "`n"
+      if (-not $m) { $m = "$err" }
+      Set-KredietResultaat '#FDECEB' '#8C1D17' (T 'Kredietcontrole mislukt.') $m; return
+    }
+    $sub = (@($res | ForEach-Object { (T 'Dealer {0}: {1} klanten, {2} openstaande posten' $_.Dealer $_.Klanten $_.Posten) + "`n" + $_.Txt }) -join "`n")
+    if ($res[0].Proef) { Set-KredietResultaat '#FBF3DD' '#6B4E00' (T 'Proef klaar: bestanden gemaakt in de map werk, niets naar GDS.') $sub }
+    else { Set-KredietResultaat '#E3F4EA' '#17683F' (T 'Kredietcontrole naar GDS gestuurd.') $sub }
+    $C.btnKredietBekijk.IsEnabled = $true; $C.btnKredietMapOpen.IsEnabled = $true
+  } $(if ($Proef) { 'Kredietcontrole (proef)' } else { 'Kredietcontrole naar GDS' }) -LogLeeg -LogVak txtKredietLog
+}
+function Show-KredietInhoud {
+  $r = @($script:KredietLaatste)[0]; if (-not $r -or -not (Test-Path -LiteralPath $r.Txt)) { Show-Melding 'Maak eerst een proef of stuur de kredietcontrole.'; return }
+  $rijen = New-Object Collections.Generic.List[object]
+  foreach ($x in [IO.File]::ReadAllLines($r.Txt, [Text.Encoding]::GetEncoding(1252))) {
+    if ($x.Length -lt 50) { continue }
+    $rijen.Add([pscustomobject]@{ Klant = $x.Substring(0, 10).Trim(); Kredietlimiet = [decimal]::Parse($x.Substring(10, 20).Trim(), [Globalization.CultureInfo]::InvariantCulture); Openstaand = [decimal]::Parse($x.Substring(30, 20).Trim(), [Globalization.CultureInfo]::InvariantCulture) })
+  }
+  $titel = Split-Path $r.Txt -Leaf; $som = [decimal]0; foreach ($x in $rijen) { $som += $x.Openstaand }
+  $sub = (T 'Dealer {0}: {1} klanten, {2} openstaande posten' $r.Dealer $rijen.Count $r.Posten) + '  ·  ' + (T 'openstaand in totaal {0}' $som.ToString('N2', $NL))
+  $script:KredietToon = @{ Rijen = $rijen.ToArray(); Titel = $titel; Sub = $sub }
+  $tabel = ConvertTo-Tabel $rijen.ToArray() @('Klant', 'Kredietlimiet', 'Openstaand')
+  Show-Detail $titel $sub $tabel -Enkel -Afdruk {
+    $t = $script:KredietToon; $doc = New-AfdrukDoc $t.Titel @($t.Sub)
+    $lijst = New-Object Collections.Generic.List[object]
+    foreach ($x in $t.Rijen) { $lijst.Add(@($x.Klant, (Format-AfdrukBedrag $x.Kredietlimiet), (Format-AfdrukBedrag $x.Openstaand))) }
+    Add-AfdrukTabel $doc @(@((T 'Klant'), 2, $false), @((T 'Kredietlimiet'), 3, $true), @((T 'Openstaand'), 3, $true)) $lijst; $doc
+  }
+}
+$C.txtKredietMap.Text = "$($script:Cfg.EolKredietMap)"
+$C.btnKredietBewaar.Add_Click({ Invoke-Veilig { Save-KredietMap; Set-Voet (T 'Opgeslagen om {0}' (Get-Date).ToString('HH:mm')) } })
+$C.btnKredietProef.Add_Click({ Invoke-Veilig { Start-Krediet -Proef } })
+$C.btnKredietStuur.Add_Click({ Invoke-Veilig { Start-Krediet } })
+$C.btnKredietBekijk.Add_Click({ Invoke-Veilig { Show-KredietInhoud } })
+$C.btnKredietMapOpen.Add_Click({ Invoke-Veilig { $r = @($script:KredietLaatste)[0]; if ($r) { Start-Process explorer.exe -ArgumentList ('/select,' + (Quote $r.Txt)) } } })
 
 # ================================================================= taal
 # Taal wijzigen = instellingen bewaren (wat op het scherm staat), Taal in eol_instellingen.psd1 zetten en het
@@ -2391,15 +2502,19 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'meer') { Get-Bestanden; Wait-Gui; foreach ($r in $script:Rijen) { $r.Kies = ($env:EOL_GUI_TEST -notmatch 'acc' -or $r.Soort -eq 'ACC') }; Show-Inhoud; Wait-Gui }   # alle (of alle ACC) aangevinkt
-  elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch '^aim') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
+  elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch '^(aim|krediet)') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
-  if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
+  if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedItem = $C.tabInstellingen; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
   if ($env:EOL_GUI_TEST -match '^aim') {   # AIM-tabblad: boekjaren ophalen (bij het openen), bestand maken, eventueel inhoud/afdruk
-    $C.tabs.SelectedIndex = 3; Wait-Gui; Wait-Gui
+    $C.tabs.SelectedItem = $C.tabAim; Wait-Gui; Wait-Gui
     if ($env:EOL_GUI_PERIODE) { $v, $t = $env:EOL_GUI_PERIODE -split '-'; $C.cmbAimVan.SelectedIndex = [int]$v - 1; $C.cmbAimTot.SelectedIndex = [int]$t - 1 }
     if ($env:EOL_GUI_TEST -match 'maak|bekijk|afdruk') { Start-Aim; Wait-Gui; Wait-Gui }
     if ($env:EOL_GUI_TEST -match 'bekijk|afdruk') { Show-AimInhoud }
+  }
+  if ($env:EOL_GUI_TEST -match '^krediet') {   # kredietcontrole: proef (werk\), eventueel inhoud/afdruk
+    $C.tabs.SelectedItem = $C.tabKrediet; Start-Krediet -Proef; Wait-Gui; Wait-Gui
+    if ($env:EOL_GUI_TEST -match 'bekijk|afdruk') { Show-KredietInhoud }
   }
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False

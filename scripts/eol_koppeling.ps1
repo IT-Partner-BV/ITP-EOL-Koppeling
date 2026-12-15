@@ -1063,7 +1063,7 @@ function Get-KredietTxt($posten, $klanten) {
   })
 }
 function Export-Krediet {
-  $doelMap = "$($cfg.EolKredietMap)"; if (-not $doelMap) { Write-Host 'Kredietcontrole: EolKredietMap niet ingevuld, overgeslagen.'; return }
+  $doelMap = "$($cfg.EolKredietMap)"; if (-not $doelMap -and -not ($Krediet -and $Proef)) { Write-Host 'Kredietcontrole: EolKredietMap niet ingevuld, overgeslagen.'; return }   # proef vanuit het programma: ook zonder map (schrijft in werk\)
   $staat = Join-Path $root "archief\eol_krediet_laatste$(if ($Meerdere) { "-$Dealer" }).txt"
   if (-not $Krediet) {
     $uur = if ($cfg.EolKredietUur -ne $null) { [int]$cfg.EolKredietUur } else { 6 }
@@ -1106,12 +1106,14 @@ function Export-Krediet {
   if ($Proef) {
     $pad = Join-Path $root "werk\$naam"; $x.Save($pad); Write-Host "  (proef) $($posten.Count) posten van $(@($posten | Group-Object AccountId).Count) klanten -> $pad (niet naar GDS)"
     $p2 = Join-Path $root "werk\$txtNaam"; [IO.File]::WriteAllText($p2, (($txtRegels -join "`r`n") + "`r`n"), $ansi); Write-Host "  (proef) $($txtRegels.Count) klanten -> $p2 (niet naar GDS)"
+    if ($Json) { Out-GuiJson ([pscustomobject]@{ Krediet = $true; Proef = $true; Dealer = $Dealer; Xml = $pad; Txt = $p2; Klanten = $txtRegels.Count; Posten = $posten.Count }) }
     return
   }
   if (-not (Test-Path -LiteralPath $doelMap)) { New-Item -ItemType Directory $doelMap | Out-Null }
   $tmp = Join-Path $doelMap "$naam.tmp"; $x.Save($tmp); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $naam)
   $tmp = Join-Path $doelMap "$txtNaam.tmp"; [IO.File]::WriteAllText($tmp, (($txtRegels -join "`r`n") + "`r`n"), $ansi); Move-Item -LiteralPath $tmp -Destination (Join-Path $doelMap $txtNaam) -Force
   Write-Host "  $($txtRegels.Count) klanten -> $txtNaam (formaat oude tool)" -ForegroundColor Green
+  if ($Json) { Out-GuiJson ([pscustomobject]@{ Krediet = $true; Proef = $false; Dealer = $Dealer; Xml = (Join-Path $doelMap $naam); Txt = (Join-Path $doelMap $txtNaam); Klanten = $txtRegels.Count; Posten = $posten.Count }) }
   Set-Content -Path $staat -Value (Get-Date -Format 'yyyy-MM-dd')
   Write-Host "  $($posten.Count) openstaande posten van $(@($posten | Group-Object AccountId).Count) klanten -> $naam" -ForegroundColor Green
 }
