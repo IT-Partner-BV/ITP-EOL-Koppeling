@@ -1465,57 +1465,133 @@ function Invoke-Afdrukken($doc, [string]$naam) {
   }
   $pd.PrintDocument($pag, $naam)
 }
-function New-InhoudAfdruk {
-  $r = $script:ToonRij
-  $kop = @((T 'Dealer {0}, administratie {1}' $r.Dealer $r.Administratie))
-  if ($script:ToonSoort -eq 'ACC') {
-    $doc = New-AfdrukDoc "$(T 'Klanten (ACC)'): $($r.Bestand)" ($kop + @(T '{0} klant(en)' @($script:ToonKlanten).Count))
-    $rijen = foreach ($k in $script:ToonKlanten) {
-      $adres = (@($k.AddressLine1, $k.AddressLine2) | Where-Object { "$_".Trim() }) -join ', '   # apart: de komma gaat voor -join
-      , @($k.Code, $k.Name, $adres, $k.Postcode, $k.City, $k.Country, $k.VATNumber, $k.PaymentConditionSales, $k.Language, $k.Phone)
-    }
-    Add-AfdrukTabel $doc @(@((T 'Code'), 0.8), @((T 'Naam'), 2.4), @((T 'Adres'), 2.6), @((T 'Postcode'), 0.8), @((T 'Gemeente'), 1.5), @((T 'Land'), 0.5), @((T 'Btw-nummer'), 1.4), @((T 'Betaalconditie'), 0.9), @((T 'Taal'), 0.6), @((T 'Telefoon'), 1.2)) $rijen
-    return $doc
+# Inhoud van één of meer bestanden ($script:ToonSets: Bestand, Soort, Dealer, Administratie, Fout, Klanten, Boekingen).
+function Add-AccAfdruk($doc, $klanten) {
+  # rijen in een List: bij 1 klant zou PowerShell de enige rij uitpakken (elk veld een eigen rij)
+  $rijen = New-Object Collections.Generic.List[object]
+  foreach ($k in $klanten) {
+    $adres = (@($k.AddressLine1, $k.AddressLine2) | Where-Object { "$_".Trim() }) -join ', '   # apart: de komma gaat voor -join
+    $rijen.Add(@($k.Code, $k.Name, $adres, $k.Postcode, $k.City, $k.Country, $k.VATNumber, $k.PaymentConditionSales, $k.Language, $k.Phone))
   }
-  $fout = @($script:ToonBoekingen | Where-Object { $_.Controle }).Count
-  $doc = New-AfdrukDoc "$(T 'Boekingen (MUT)'): $($r.Bestand)" ($kop + @((T '{0} boeking(en)' $script:ToonBoekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Bedragen zoals in GDS: debet positief.')))
-  foreach ($b in $script:ToonBoekingen) {
+  Add-AfdrukTabel $doc @(@((T 'Code'), 0.8), @((T 'Naam'), 2.4), @((T 'Adres'), 2.6), @((T 'Postcode'), 0.8), @((T 'Gemeente'), 1.5), @((T 'Land'), 0.5), @((T 'Btw-nummer'), 1.4), @((T 'Betaalconditie'), 0.9), @((T 'Taal'), 0.6), @((T 'Telefoon'), 1.2)) $rijen
+}
+function Add-MutAfdruk($doc, $boekingen) {
+  foreach ($b in $boekingen) {
     $p = New-Object Windows.Documents.Paragraph; $p.Margin = '0,6,0,3'; $p.KeepWithNext = $true
     $kopTekst = New-Object Windows.Documents.Run "$(T 'Boekstuk') $($b.Boekstuk)"; $kopTekst.FontWeight = 'SemiBold'; $kopTekst.FontSize = 11; $kopTekst.Foreground = Get-Kwast '#1F2D6C'; $p.Inlines.Add($kopTekst)
     $delen = @((T $b.Soort), "$(T 'Dagboek') $($b.Dagboek)", $b.Datum, $(if ("$($b.Klant)".Trim()) { "$(T 'Klant') $($b.Klant)" }), $b.Omschrijving, "$(T 'Bedrag') $(Format-AfdrukBedrag $b.Bedrag)") | Where-Object { "$_".Trim() }
     $p.Inlines.Add((New-Object Windows.Documents.Run ('   ' + ($delen -join '  ·  '))))
     if ($b.Controle) { $l = New-Object Windows.Documents.Run "   $(T 'LET OP:') $($b.Controle)"; $l.Foreground = Get-Kwast $Rood; $l.FontWeight = 'SemiBold'; $p.Inlines.Add($l) }
     $doc.Blocks.Add($p)
-    $rijen = foreach ($l in @($b.Regels)) { , @($l.Lijn, $l.GL, $l.Omschrijving, $l.Klant, $l.Kostenplaats, $l.Kostendrager, $l.Btw, (Format-AfdrukBedrag $l.Bedrag), (Format-AfdrukBedrag $l.BtwBedrag)) }
+    $rijen = New-Object Collections.Generic.List[object]
+    foreach ($l in @($b.Regels)) { $rijen.Add(@($l.Lijn, $l.GL, $l.Omschrijving, $l.Klant, $l.Kostenplaats, $l.Kostendrager, $l.Btw, (Format-AfdrukBedrag $l.Bedrag), (Format-AfdrukBedrag $l.BtwBedrag))) }
     Add-AfdrukTabel $doc @(@((T 'Lijn'), 0.5), @((T 'GL'), 0.9), @((T 'Omschrijving'), 3.2), @((T 'Klant'), 0.9), @((T 'Kostenplaats'), 1), @((T 'Kostendrager'), 1.1), @((T 'Btw'), 0.6), @((T 'Bedrag'), 1.1, $true), @((T 'BtwBedrag'), 1.1, $true)) $rijen
+  }
+}
+function Get-InhoudSamenvatting($s) {
+  if ($s.Fout) { return "$(T 'Kon het bestand niet lezen.') $(Convert-EolTekst $s.Fout)" }
+  if ($s.Soort -eq 'ACC') { return (T '{0} klant(en)' @($s.Klanten).Count) }
+  $fout = @($s.Boekingen | Where-Object { $_.Controle }).Count
+  (T '{0} boeking(en)' @($s.Boekingen).Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Bedragen zoals in GDS: debet positief.')
+}
+function Add-InhoudBody($doc, $s) {
+  if ($s.Fout) { $p = New-Object Windows.Documents.Paragraph (New-Object Windows.Documents.Run (Get-InhoudSamenvatting $s)); $p.Foreground = Get-Kwast $Rood; $doc.Blocks.Add($p) }
+  elseif ($s.Soort -eq 'ACC') { Add-AccAfdruk $doc $s.Klanten }
+  else { Add-MutAfdruk $doc $s.Boekingen }
+}
+function New-InhoudAfdruk {
+  $sets = @($script:ToonSets)
+  if ($sets.Count -eq 1) {
+    $s = $sets[0]
+    $doc = New-AfdrukDoc "$(if ($s.Soort -eq 'ACC') { T 'Klanten (ACC)' } else { T 'Boekingen (MUT)' }): $($s.Bestand)" @((T 'Dealer {0}, administratie {1}' $s.Dealer $s.Administratie), (Get-InhoudSamenvatting $s))
+    Add-InhoudBody $doc $s; return $doc
+  }
+  # Meerdere bestanden: overzicht bovenaan, daarna elk bestand vanaf een nieuwe pagina (het eerste meteen onder het overzicht)
+  $doc = New-AfdrukDoc (T 'Inhoud van {0} bestanden' $sets.Count) @()
+  Add-AfdrukTabel $doc @(@((T 'Bestand'), 2.6), @((T 'Dealer'), 0.8), @((T 'Administratie'), 0.9), @((T 'Inhoud'), 4)) @(foreach ($s in $sets) { , @($s.Bestand, $s.Dealer, $s.Administratie, (Get-InhoudSamenvatting $s)) })
+  $eerste = $true
+  foreach ($s in $sets) {
+    $p = New-Object Windows.Documents.Paragraph; $p.Margin = '0,10,0,0'; $p.KeepWithNext = $true; $p.BreakPageBefore = -not $eerste
+    $r1 = New-Object Windows.Documents.Run "$(if ($s.Soort -eq 'ACC') { T 'Klanten (ACC)' } else { T 'Boekingen (MUT)' }): $($s.Bestand)"; $r1.FontSize = 14; $r1.FontWeight = 'SemiBold'; $r1.Foreground = Get-Kwast '#1F2D6C'; $p.Inlines.Add($r1)
+    $doc.Blocks.Add($p)
+    $p = New-Object Windows.Documents.Paragraph (New-Object Windows.Documents.Run "$(T 'Dealer {0}, administratie {1}' $s.Dealer $s.Administratie) - $(Get-InhoudSamenvatting $s)"); $p.Foreground = Get-Kwast '#5C6379'; $p.Margin = '0,0,0,6'; $p.KeepWithNext = $true
+    $p.BorderBrush = Get-Kwast '#DCB53F'; $p.BorderThickness = '0,0,0,1'; $p.Padding = '0,0,0,4'; $doc.Blocks.Add($p)
+    Add-InhoudBody $doc $s; $eerste = $false
   }
   $doc
 }
-function Show-Inhoud {
-  $r = $C.dgBestanden.SelectedItem
-  if (-not $r) { $r = @($script:Rijen | Where-Object { $_.Kies }) | Select-Object -First 1 }
-  if (-not $r) { Show-Melding 'Selecteer eerst een bestand in de lijst.'; return }
-  $script:ToonRij = $r
-  Start-Eol "-Lijst -Toon $(Quote $r.Bestand)" {
+# Velden van een klant onder elkaar (onderste tabel bij meerdere bestanden)
+function Get-KlantVelden($k) {
+  $v = [ordered]@{ Code = $k.Code; Naam = $k.Name; Adres = $k.AddressLine1; 'Adres 2' = $k.AddressLine2; Postcode = $k.Postcode; Gemeente = $k.City; Land = $k.Country
+                   'Btw-nummer' = $k.VATNumber; Betaalconditie = $k.PaymentConditionSales; Taal = $k.Language; Telefoon = $k.Phone; Fax = $k.Fax; Status = $k.Status; Geblokkeerd = $k.Blocked }
+  ConvertTo-Tabel @(foreach ($n in $v.Keys) { [pscustomobject]@{ Veld = (T $n); Waarde = "$($v[$n])" } }) @('Veld', 'Waarde')
+}
+# Inhoud bekijken: 2 of meer bestanden aangevinkt = allemaal in één venster; anders het geselecteerde (of eerste aangevinkte).
+# -Enkel (dubbelklik) = enkel de geselecteerde regel.
+function Show-Inhoud([switch]$Enkel) {
+  $gekozen = @($script:Rijen | Where-Object { $_.Kies })
+  if (-not $Enkel -and $gekozen.Count -ge 2) { $rijen = $gekozen }
+  else {
+    $r = $C.dgBestanden.SelectedItem; if (-not $r) { $r = $gekozen | Select-Object -First 1 }
+    if (-not $r) { Show-Melding 'Selecteer eerst een bestand in de lijst.'; return }
+    $rijen = @($r)
+  }
+  $script:ToonRijen = $rijen
+  $wat = if ($rijen.Count -eq 1) { T 'Inhoud van {0} lezen' $rijen[0].Bestand } else { T 'Inhoud van {0} bestanden lezen' $rijen.Count }
+  Start-Eol "-Lijst -Toon $(Quote (@($rijen | ForEach-Object { $_.Bestand }) -join '|'))" {
     param($json, $code, $err)
     $j = $json | Select-Object -Last 1
-    if (-not $j -or $j.Fout) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { Convert-EolTekst $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
-    $r = $script:ToonRij; $script:ToonSoort = $j.Soort
-    if ($j.Soort -eq 'ACC') {
-      $script:ToonKlanten = @($j.Klanten)
-      $t = ConvertTo-Tabel $j.Klanten @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
-      Show-Detail $r.Bestand (T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.' $r.Dealer $r.Administratie @($j.Klanten).Count) $t -Enkel -Afdruk { New-InhoudAfdruk }
-    } else {
-      $script:ToonBoekingen = @($j.Boekingen)
-      $rij = foreach ($b in $script:ToonBoekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = (T $b.Soort); Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "$(T 'LET OP:') $($b.Controle)" } else { 'OK' }) } }
-      $t = ConvertTo-Tabel $rij @('Boekstuk', 'Soort', 'Dagboek', 'Datum', 'Klant', 'Omschrijving', 'Bedrag', 'Regels', 'Controle')
-      $fout = @($script:ToonBoekingen | Where-Object { $_.Controle }).Count
-      Show-Detail $r.Bestand ((T 'Boekingen (MUT) - dealer {0}, administratie {1} - {2} boeking(en)' $r.Dealer $r.Administratie $script:ToonBoekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief).')) $t {
-        param($i, $g2, $tx)
-        $g2.ItemsSource = (ConvertTo-Tabel $script:ToonBoekingen[$i].Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView
-      } -Afdruk { New-InhoudAfdruk }
+    if (-not $j -or ($j.Fout -and $j.Soort -ne 'MEER')) { Show-Melding "$(T 'Kon het bestand niet lezen.')`n`n$(if ($j) { Convert-EolTekst $j.Fout } else { $err })" 'Inhoud' 'Warning'; return }
+    $lijst = if ($j.Soort -eq 'MEER') { @($j.Bestanden) } else { $j | Add-Member Bestand $script:ToonRijen[0].Bestand -Force; @($j) }
+    $script:ToonSets = @(foreach ($b in $lijst) {
+      $rr = @($script:ToonRijen | Where-Object { $_.Bestand -eq $b.Bestand })[0]
+      [pscustomobject]@{ Bestand = $b.Bestand; Soort = $b.Soort; Dealer = $rr.Dealer; Administratie = $rr.Administratie; Fout = $b.Fout
+                         Klanten = @($b.Klanten | Where-Object { $_ }); Boekingen = @($b.Boekingen | Where-Object { $_ }) }
+    })
+    $sets = $script:ToonSets
+    $kolKlant = @('Code', 'Name', 'AddressLine1', 'AddressLine2', 'Postcode', 'City', 'Country', 'VATNumber', 'PaymentConditionSales', 'Language', 'Phone', 'Fax', 'Status', 'Blocked')
+    if ($sets.Count -eq 1) {   # één bestand: zoals voorheen
+      $s = $sets[0]
+      if ($s.Soort -eq 'ACC') {
+        Show-Detail $s.Bestand (T 'Klanten (ACC) - dealer {0}, administratie {1} - {2} klant(en). Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.' $s.Dealer $s.Administratie $s.Klanten.Count) (ConvertTo-Tabel $s.Klanten $kolKlant) -Enkel -Afdruk { New-InhoudAfdruk }
+      } else {
+        $script:ToonBoekingen = $s.Boekingen
+        $rij = foreach ($b in $s.Boekingen) { [pscustomobject]@{ Boekstuk = $b.Boekstuk; Soort = (T $b.Soort); Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "$(T 'LET OP:') $($b.Controle)" } else { 'OK' }) } }
+        $fout = @($s.Boekingen | Where-Object { $_.Controle }).Count
+        Show-Detail $s.Bestand ((T 'Boekingen (MUT) - dealer {0}, administratie {1} - {2} boeking(en)' $s.Dealer $s.Administratie $s.Boekingen.Count) + $(if ($fout) { ', ' + (T '{0} met een probleem' $fout) }) + '. ' + (T 'Klik op een boeking voor de regels (bedragen zoals in GDS: debet positief).')) (ConvertTo-Tabel $rij @('Boekstuk', 'Soort', 'Dagboek', 'Datum', 'Klant', 'Omschrijving', 'Bedrag', 'Regels', 'Controle')) {
+          param($i, $g2, $tx)
+          $g2.ItemsSource = (ConvertTo-Tabel $script:ToonBoekingen[$i].Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView
+        } -Afdruk { New-InhoudAfdruk }
+      }
+      return
     }
-  } (T 'Inhoud van {0} lezen' $r.Bestand)
+    $nKl = ($sets | ForEach-Object { $_.Klanten.Count } | Measure-Object -Sum).Sum; $nBk = ($sets | ForEach-Object { $_.Boekingen.Count } | Measure-Object -Sum).Sum
+    $nPr = @($sets | ForEach-Object { $_.Boekingen } | Where-Object { $_.Controle }).Count; $nFt = @($sets | Where-Object { $_.Fout }).Count
+    $titel = T 'Inhoud van {0} bestanden' $sets.Count
+    $sub = $(if ($nBk) { T '{0} boeking(en), {1} klant(en)' $nBk $nKl } else { T '{0} klant(en)' $nKl }) + $(if ($nPr) { ', ' + (T '{0} met een probleem' $nPr) }) + $(if ($nFt) { ', ' + (T '{0} bestand(en) onleesbaar' $nFt) }) + '. '
+    if (-not @($sets | Where-Object { $_.Soort -ne 'ACC' -or $_.Fout }).Count) {   # enkel ACC: één klantentabel met het bestand erbij
+      $rij = foreach ($s in $sets) { foreach ($k in $s.Klanten) { $o = [ordered]@{ Bestand = $s.Bestand; Dealer = $s.Dealer }; foreach ($c in $kolKlant) { $o[$c] = $k.$c }; [pscustomobject]$o } }
+      Show-Detail $titel ($sub + (T 'Zo komen ze in Exact; een leeg veld maakt het veld in Exact ook leeg.')) (ConvertTo-Tabel $rij (@('Bestand', 'Dealer') + $kolKlant)) -Enkel -Afdruk { New-InhoudAfdruk }
+      return
+    }
+    # MUT (eventueel met ACC): één lijst met alle boekingen en klanten, onderaan het detail van de gekozen regel
+    $script:ToonItems = New-Object Collections.Generic.List[object]
+    $rij = foreach ($s in $sets) {
+      if ($s.Fout) { $script:ToonItems.Add(@{ Soort = 'Fout'; Obj = $s }); [pscustomobject]@{ Bestand = $s.Bestand; Dealer = $s.Dealer; Soort = (T 'Fout'); Omschrijving = (Get-InhoudSamenvatting $s); Controle = (T 'Fout') }; continue }
+      foreach ($k in $s.Klanten) { $script:ToonItems.Add(@{ Soort = 'ACC'; Obj = $k }); [pscustomobject]@{ Bestand = $s.Bestand; Dealer = $s.Dealer; Soort = (T 'Klant'); Nummer = $k.Code; Omschrijving = $k.Name; Controle = 'OK' } }
+      foreach ($b in $s.Boekingen) { $script:ToonItems.Add(@{ Soort = 'MUT'; Obj = $b })
+        [pscustomobject]@{ Bestand = $s.Bestand; Dealer = $s.Dealer; Soort = (T $b.Soort); Nummer = $b.Boekstuk; Dagboek = $b.Dagboek; Datum = $b.Datum; Klant = $b.Klant; Omschrijving = $b.Omschrijving; Bedrag = [decimal]$b.Bedrag; Regels = @($b.Regels).Count; Controle = $(if ($b.Controle) { "$(T 'LET OP:') $($b.Controle)" } else { 'OK' }) } }
+    }
+    Show-Detail $titel ($sub + (T 'Klik op een regel voor het detail (bedragen zoals in GDS: debet positief).')) (ConvertTo-Tabel $rij @('Bestand', 'Dealer', 'Soort', 'Nummer', 'Dagboek', 'Datum', 'Klant', 'Omschrijving', 'Bedrag', 'Regels', 'Controle')) {
+      param($i, $g2, $tx)
+      $it = $script:ToonItems[$i]
+      $g2.ItemsSource = switch ($it.Soort) {
+        'MUT' { (ConvertTo-Tabel $it.Obj.Regels @('Lijn', 'GL', 'Omschrijving', 'Klant', 'Kostenplaats', 'Kostendrager', 'Btw', 'Bedrag', 'BtwBedrag')).DefaultView }
+        'ACC' { (Get-KlantVelden $it.Obj).DefaultView }
+        default { (ConvertTo-Tabel @([pscustomobject]@{ Veld = (T 'Fout'); Waarde = (Get-InhoudSamenvatting $it.Obj) }) @('Veld', 'Waarde')).DefaultView }
+      }
+    } -Afdruk { New-InhoudAfdruk }
+  } $wat
 }
 function Show-ProefBoekingen {
   $p = $script:LaatsteResultaat.Res.ProefBestand
@@ -1915,7 +1991,7 @@ $C.btnAlles.Add_Click({ foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Ki
 $C.btnNiets.Add_Click({ foreach ($r in $script:Rijen) { $r.Kies = $false } })
 $C.btnBekijk.Add_Click({ Invoke-Veilig { Show-Inhoud } })
 $C.btnBewerk.Add_Click({ Invoke-Veilig { Show-Bewerk } })
-$C.dgBestanden.Add_MouseDoubleClick({ Invoke-Veilig { if ($C.dgBestanden.SelectedItem) { Show-Inhoud } } })
+$C.dgBestanden.Add_MouseDoubleClick({ Invoke-Veilig { if ($C.dgBestanden.SelectedItem) { Show-Inhoud -Enkel } } })
 $C.btnProef.Add_Click({ Invoke-Veilig { Start-Verwerking -Proef } })
 $C.btnUpload.Add_Click({ Invoke-Veilig { Start-Verwerking } })
 $C.btnStop.Add_Click({ Invoke-Veilig {
@@ -2031,7 +2107,8 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   if ($env:EOL_GUI_TEST -match 'dialoog') { $script:DlgSchermafdruk = $Schermafdruk -replace '\.png$', '-dlg{0}.png'; $script:DlgNr = 0 }
   if ($env:EOL_GUI_TEST -match 'lijst|proef|echt|voortgang|bewerk') { Get-Bestanden; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'bewerk') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Bewerk; Wait-Gui }
-  if ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
+  if ($env:EOL_GUI_TEST -match 'meer') { Get-Bestanden; Wait-Gui; foreach ($r in $script:Rijen) { $r.Kies = ($env:EOL_GUI_TEST -notmatch 'acc' -or $r.Soort -eq 'ACC') }; Show-Inhoud; Wait-Gui }   # alle (of alle ACC) aangevinkt
+  elseif ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png

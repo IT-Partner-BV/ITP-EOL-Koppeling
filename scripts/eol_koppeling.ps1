@@ -58,7 +58,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ([Console]::IsOutputRedirected) { try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {} }
 if ($Bestanden) { $Bestanden = @($Bestanden | ForEach-Object { "$_" -split '[;,]' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }   # -File geeft "a;b" als één tekst
-function Out-GuiJson($o) { [Console]::Out.WriteLine('##JSON##' + ($o | ConvertTo-Json -Depth 6 -Compress)) }
+function Out-GuiJson($o) { [Console]::Out.WriteLine('##JSON##' + ($o | ConvertTo-Json -Depth 8 -Compress)) }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $kp = Join-Path $root 'klant.psd1'   # optioneel: zonder klant.psd1 komt alles uit eol_instellingen.psd1 (programma)
 $cfg = if (Test-Path $kp) { Import-PowerShellDataFile $kp } else { @{ Prefix = 'eol' } }
@@ -405,6 +405,18 @@ function Read-AccBestand([string]$pad) {
   }
 }
 
+# GUI "Inhoud bekijken": klanten (ACC) of boekingen met regels en controle (MUT) van één bestand.
+function Get-ToonInhoud([string]$pad) {
+  if ((Split-Path $pad -Leaf) -match '^ACC_') { return [pscustomobject]@{ Soort = 'ACC'; Klanten = @(Read-AccBestand $pad) } }
+  $b = foreach ($t in @(Read-MutBestand $pad)) {
+    $kop = @($t.Regels | Where-Object { $_.Klant })[0]
+    [pscustomobject]@{ Boekstuk = $t.Boekstuk; Soort = $(if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }); Type = $t.Soort; Dagboek = $t.Dagboek; Datum = $t.Datum
+      Klant = $(if ($kop) { $kop.Klant } else { '' }); Omschrijving = $(if ($kop) { $kop.Omschrijving } else { @($t.Regels)[0].Omschrijving })
+      Bedrag = $(if ($kop) { $kop.Bedrag } else { ($t.Regels | Where-Object { $_.Bedrag -gt 0 } | Measure-Object Bedrag -Sum).Sum })
+      Controle = (@(Test-Boeking $t) -join '; '); Regels = @($t.Regels | Select-Object Lijn, GL, Omschrijving, Klant, Kostenplaats, Kostendrager, Btw, Bedrag, BtwBedrag) }
+  }
+  [pscustomobject]@{ Soort = 'MUT'; Boekingen = @($b) }
+}
 function Read-MutBestand([string]$pad) {
   $x = Read-EolXml $pad
   foreach ($t in $x.SelectNodes('/eExact/GLTransactions/GLTransaction')) { ConvertFrom-MutNode $t }
@@ -1008,7 +1020,20 @@ try {
   if (-not (Test-Path -LiteralPath $bron)) { throw "GDS-map niet bereikbaar: $bron" }
   # GDS kan nog aan het schrijven zijn: op de share enkel bestanden van > 2 min. Een eigen testmap (-Map) meteen.
   $minOud = if ($Map) { (Get-Date).AddDays(1) } else { (Get-Date).AddMinutes(-2) }
-  if ($Lijst -and $Toon) {   # GUI: inhoud van één bestand
+  if ($Lijst -and $Toon -and $Toon.Contains('|') -and -not ($Bewerk -or $Wijzigingen)) {   # GUI: inhoud van meerdere bestanden in één keer
+    $uit = foreach ($naam in @($Toon -split '\|' | Where-Object { $_.Trim() })) {
+      $naam = Split-Path $naam.Trim() -Leaf
+      try {
+        $pad = Join-Path $bron $naam
+        if (-not (Test-Path -LiteralPath $pad)) { $pad = Join-Path (Join-Path $bron 'Proceeded') $naam }
+        if (-not (Test-Path -LiteralPath $pad)) { throw "Bestand niet gevonden: $naam" }
+        $o = Get-ToonInhoud $pad; $o | Add-Member Bestand $naam -Force; $o
+      } catch { [pscustomobject]@{ Bestand = $naam; Soort = $(if ($naam -match '^ACC_') { 'ACC' } else { 'MUT' }); Fout = $_.Exception.Message } }
+    }
+    Out-GuiJson ([pscustomobject]@{ Soort = 'MEER'; Bestanden = @($uit) })
+    $Paren = @()
+  }
+  elseif ($Lijst -and $Toon) {   # GUI: inhoud van één bestand
     $pad = Join-Path $bron (Split-Path $Toon -Leaf)
     if (-not (Test-Path -LiteralPath $pad)) { $pad = Join-Path (Join-Path $bron 'Proceeded') (Split-Path $Toon -Leaf) }
     if (-not (Test-Path -LiteralPath $pad)) { throw "Bestand niet gevonden: $Toon" }
@@ -1019,17 +1044,7 @@ try {
       Out-GuiJson (Save-BewerkWijzigingen $pad $wijzLijst)
     }
     elseif ($Bewerk) { Out-GuiJson (Get-BewerkInhoud $pad) }
-    elseif ((Split-Path $Toon -Leaf) -match '^ACC_') { Out-GuiJson ([pscustomobject]@{ Soort = 'ACC'; Klanten = @(Read-AccBestand $pad) }) }
-    else {
-      $b = foreach ($t in @(Read-MutBestand $pad)) {
-        $kop = @($t.Regels | Where-Object { $_.Klant })[0]
-        [pscustomobject]@{ Boekstuk = $t.Boekstuk; Soort = $(if ($t.Soort -in 20, 21) { 'Verkoop' } else { 'Memoriaal' }); Type = $t.Soort; Dagboek = $t.Dagboek; Datum = $t.Datum
-          Klant = $(if ($kop) { $kop.Klant } else { '' }); Omschrijving = $(if ($kop) { $kop.Omschrijving } else { @($t.Regels)[0].Omschrijving })
-          Bedrag = $(if ($kop) { $kop.Bedrag } else { ($t.Regels | Where-Object { $_.Bedrag -gt 0 } | Measure-Object Bedrag -Sum).Sum })
-          Controle = (@(Test-Boeking $t) -join '; '); Regels = @($t.Regels | Select-Object Lijn, GL, Omschrijving, Klant, Kostenplaats, Kostendrager, Btw, Bedrag, BtwBedrag) }
-      }
-      Out-GuiJson ([pscustomobject]@{ Soort = 'MUT'; Boekingen = @($b) })
-    }
+    else { Out-GuiJson (Get-ToonInhoud $pad) }
     $Paren = @()
   }
   elseif ($Lijst) {   # GUI: alle ACC/MUT-bestanden met inhoud, niets verwerken
