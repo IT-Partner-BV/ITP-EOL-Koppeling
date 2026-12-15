@@ -458,7 +458,11 @@ $HoofdXaml = @'
           <TextBlock Style="{StaticResource Lbl}" Text="Share (hier wordt op aangemeld)"/><TextBox x:Name="txtShare"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Map met de ACC/MUT-bestanden"/><TextBox x:Name="txtEolMap"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Gebruiker voor de share (bv. GDSBE\gebruiker)"/><TextBox x:Name="txtShareGebr"/>
-          <TextBlock Style="{StaticResource Lbl}" Text="Wachtwoord"/><PasswordBox x:Name="pwdShare"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Wachtwoord"/>
+          <DockPanel>
+           <Button x:Name="btnSharePwOog" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="6,0,0,0" Padding="10,0" ToolTip="Wachtwoord tonen"><TextBlock x:Name="icoSharePwOog" FontFamily="Segoe MDL2 Assets" Text="&#xE7B3;" VerticalAlignment="Center"/></Button>
+           <Grid><PasswordBox x:Name="pwdShare"/><TextBox x:Name="txtSharePw" Visibility="Collapsed"/></Grid>
+          </DockPanel>
           <TextBlock x:Name="lblShareKluis" Style="{StaticResource Uitleg}" Margin="0,4,0,8"/>
           <StackPanel Orientation="Horizontal"><Button x:Name="btnShareTest" Style="{StaticResource Knop}" Content="Opslaan en verbinding testen"/></StackPanel>
          </StackPanel>
@@ -473,7 +477,6 @@ $HoofdXaml = @'
            <TextBlock Style="{StaticResource KaartTitel}" Text="2. Exact Online-app"/>
           </DockPanel>
           <TextBlock Style="{StaticResource Uitleg}" Text="Maak eenmalig een app aan in Exact Online (Import/Export &gt; App-registraties) en neem de Client ID en het Client secret hier over. De Redirect URI moet letter voor letter gelijk zijn aan die in Exact."/>
-          <StackPanel Orientation="Horizontal" Margin="0,0,0,4"><Button x:Name="btnHulpApp" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE897;"/><TextBlock Text="Hoe maak ik deze app aan in Exact?"/></StackPanel></Button></StackPanel>
           <TextBlock Style="{StaticResource Lbl}" Text="Exact-omgeving"/><TextBox x:Name="txtEolUrl"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Client ID"/><TextBox x:Name="txtClientId"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Client secret"/><PasswordBox x:Name="pwdSecret"/>
@@ -932,7 +935,7 @@ function Save-Instellingen([switch]$Stil) {
     if (-not $h.PbidatGebruiker) { throw (T 'Vul de gebruiker voor de share in.') }
     New-Item -ItemType Directory -Force (Split-Path $ShareKluis) | Out-Null
     (New-Object Management.Automation.PSCredential($h.PbidatGebruiker, $C.pwdShare.SecurePassword.Copy())) | Export-Clixml $ShareKluis
-    $C.pwdShare.Clear(); $script:ShareOk = $null
+    $C.pwdShare.Clear(); $script:ShareOk = $null; Set-SharePwZicht $false
   }
   Update-Status
   if (-not $Stil) { $C.lblBewaard.Text = T 'Opgeslagen om {0}' $((Get-Date).ToString('HH:mm:ss')) }
@@ -2025,8 +2028,30 @@ $C.btnBewaar.Add_Click({ Invoke-Veilig {
   # opgehaalde bestanden opnieuw inlezen, zodat 'Dealer niet ingesteld' meteen verdwijnt
   if ($script:Rijen.Count -and -not $script:Proc) { Get-Bestanden }
 } })
-$C.btnHulpApp.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-app' } })
 $C.btnHulpAppVraag.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-app' } })
+# Share-wachtwoord tonen/verbergen (oogje). Getoond = het net getypte wachtwoord, anders het bewaarde (DPAPI: enkel leesbaar
+# voor deze Windows-gebruiker, die het ook zo al kan ontsleutelen). Getypt in het zichtbare veld gaat naar pwdShare;
+# gelijk aan het bewaarde = pwdShare leeg laten (= niet wijzigen).
+$script:PwBewaard = $null; $script:PwSync = $true
+function Set-SharePwZicht([bool]$zicht) {
+  $script:PwSync = $false
+  if ($zicht) {
+    $script:PwBewaard = $null; $txt = ''
+    if ($C.pwdShare.Password) { $txt = $C.pwdShare.Password }
+    elseif (Test-Path $ShareKluis) { try { $txt = (Import-Clixml $ShareKluis).GetNetworkCredential().Password; $script:PwBewaard = $txt } catch {} }
+    $C.txtSharePw.Text = $txt; $C.pwdShare.Visibility = 'Collapsed'; $C.txtSharePw.Visibility = 'Visible'
+    $C.icoSharePwOog.Text = [string][char]0xED1A; $C.btnSharePwOog.ToolTip = T 'Wachtwoord verbergen'
+  } else {
+    $C.txtSharePw.Text = ''; $script:PwBewaard = $null; $C.txtSharePw.Visibility = 'Collapsed'; $C.pwdShare.Visibility = 'Visible'
+    $C.icoSharePwOog.Text = [string][char]0xE7B3; $C.btnSharePwOog.ToolTip = T 'Wachtwoord tonen'
+  }
+  $script:PwSync = $true
+}
+$C.txtSharePw.Add_TextChanged({
+  if (-not $script:PwSync) { return }
+  if ($null -ne $script:PwBewaard -and $C.txtSharePw.Text -ceq $script:PwBewaard) { $C.pwdShare.Clear() } else { $C.pwdShare.Password = $C.txtSharePw.Text }
+})
+$C.btnSharePwOog.Add_Click({ Invoke-Veilig { Set-SharePwZicht ($C.txtSharePw.Visibility -ne 'Visible') } })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
 $C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
 $C.btnKoppel.Add_Click({ Invoke-Veilig { Invoke-Koppelen } })
@@ -2111,6 +2136,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   elseif ($env:EOL_GUI_TEST -match 'afdruk') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
     $uit = foreach ($k in 'Ja', 'Nee', 'Esc') { $script:DlgKlik = $k; "$k=$(Show-Dialoog -Kop 'Test' -Tekst 'klik' -Ja 'Ja' -Nee 'Nee')" }

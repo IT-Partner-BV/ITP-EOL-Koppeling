@@ -260,6 +260,8 @@ foreach ($r in @(
 @('Maak eenmalig een app aan in Exact Online (Import/Export > App-registraties) en neem de Client ID en het Client secret hier over. De Redirect URI moet letter voor letter gelijk zijn aan die in Exact.', 'Créez une seule fois une app dans Exact Online (Import/Export > Enregistrements d''apps) et reprenez ici le Client ID et le Client secret. La Redirect URI doit être identique, caractère par caractère, à celle d''Exact.', 'Create an app once in Exact Online (Import/Export > App registrations) and copy the Client ID and Client secret here. The Redirect URI must match the one in Exact character by character.'),
 @('Exact kent het land (of de provincie) van de klant niet. Kijk de landcode van de klant na in het DMS (2 letters, bv. BE of FR) en verwerk het bestand opnieuw.', 'Exact ne reconnaît pas le pays (ou la province) du client. Vérifiez le code pays du client dans le DMS (2 lettres, p. ex. BE ou FR) puis traitez à nouveau le fichier.', 'Exact does not recognise the customer''s country (or province). Check the customer''s country code in the DMS (2 letters, e.g. BE or FR) and process the file again.'),
 @('Afdrukken', 'Imprimer', 'Print'),
+@('Wachtwoord tonen', 'Afficher le mot de passe', 'Show password'),
+@('Wachtwoord verbergen', 'Masquer le mot de passe', 'Hide password'),
 @('Inhoud van {0} bestanden', 'Contenu de {0} fichiers', 'Content of {0} files'),
 @('Inhoud van {0} bestanden lezen', 'Lecture du contenu de {0} fichiers', 'Reading the content of {0} files'),
 @('{0} boeking(en), {1} klant(en)', '{0} écriture(s), {1} client(s)', '{0} entry(ies), {1} customer(s)'),
