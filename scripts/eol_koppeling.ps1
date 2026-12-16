@@ -87,6 +87,8 @@ $Paren = if ($Meerdere) { @($cfg.EolDealers.GetEnumerator() | Sort-Object Name |
          else { @([pscustomobject]@{ Dealer = $(if ($cfg.EolDealer) { "$($cfg.EolDealer)" } else { '*' }); Divisie = [int]$cfg.EolDivisie }) }
 $Dealer = $Paren[0].Dealer
 $Divisie = $Paren[0].Divisie
+# Dealers die bewust niet naar Exact gaan (programma: '— Niet verwerken —'): niet verwerken en ook niet melden
+$Overslaan = @("$($cfg.EolDealersOverslaan)" -split '[;, ]+' | Where-Object { $_ })
 $Voor = ''   # voorvoegsel register-sleutel: "<dealer>|" bij meerdere dealers
 
 # Bestandsnaam: <ACC|MUT>_<dealer>_<volgnr>_<datum>_<tijd>.XML. Meestal één volgnr per dealer (_01), maar een dealer
@@ -1190,7 +1192,7 @@ try {
       $aantal = $null; $fout = ''
       try { $x = Read-EolXml $f.FullName; $aantal = if ($soort -eq 'ACC') { $x.SelectNodes('/eExact/Accounts/Account').Count } else { $x.SelectNodes('/eExact/GLTransactions/GLTransaction').Count } }
       catch { $fout = $_.Exception.Message }
-      [pscustomobject]@{ Bestand = $f.Name; Soort = $soort; Dealer = $dl; Administratie = $(if ($gekend.ContainsKey($dl)) { $gekend[$dl] } else { $null })
+      [pscustomobject]@{ Bestand = $f.Name; Soort = $soort; Dealer = $dl; Administratie = $(if ($gekend.ContainsKey($dl)) { $gekend[$dl] } else { $null }); Overslaan = ($Overslaan -contains $dl)
         Datum = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'); Kb = [math]::Ceiling($f.Length / 1KB); Aantal = $aantal; TeRecent = ($f.LastWriteTime -ge $minOud); Fout = $fout }
     }
     Out-GuiJson ([pscustomobject]@{ Map = $bron; Bestanden = @($rijen) })
@@ -1198,7 +1200,7 @@ try {
   }
   if (@($Paren).Count -and @($Paren)[0].Dealer -ne '*') {   # bestanden van dealers die niet ingesteld staan: melden, niet aanraken
     $gekend = @($Paren | ForEach-Object { $_.Dealer })
-    $vreemd = @(Get-EolBestanden $bron | Where-Object { $gekend -notcontains $_.Dealer } | ForEach-Object Bestand)
+    $vreemd = @(Get-EolBestanden $bron | Where-Object { $gekend -notcontains $_.Dealer -and $Overslaan -notcontains $_.Dealer } | ForEach-Object Bestand)
     if ($vreemd.Count) { Write-Host "Let op: $($vreemd.Count) bestand(en) van een dealer/vestiging zonder Exact-administratie, overgeslagen (Instellingen > 4): $(($vreemd | Select-Object -First 5 | ForEach-Object Name) -join ', ')" -ForegroundColor Yellow }
   }
   $alleBestanden = if (@($Paren).Count -and $bron -and (Test-Path -LiteralPath $bron)) { @(Get-EolBestanden $bron) } else { @() }

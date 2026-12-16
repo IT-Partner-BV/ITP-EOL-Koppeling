@@ -640,7 +640,7 @@ $HoofdXaml = @'
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
           <TextBlock Style="{StaticResource KaartTitel}" Text="4. Dealers en Exact-administraties"/>
-          <TextBlock Style="{StaticResource Uitleg}" Text="Elke dealer (het nummer in de bestandsnaam, bv. MUT_000123_...; met meerdere vestigingen onder één nummer ook het volgnummer, bv. 000092_02) boekt in zijn eigen Exact-administratie. De dealers worden automatisch ingevuld uit de bestanden op de GDS-share: kies per dealer de administratie in de keuzelijst en klik op 'Instellingen opslaan'."/>
+          <TextBlock Style="{StaticResource Uitleg}" Text="Elke dealer (het nummer in de bestandsnaam, bv. MUT_000123_...; met meerdere vestigingen onder één nummer ook het volgnummer, bv. 000092_02) boekt in zijn eigen Exact-administratie. De dealers worden automatisch ingevuld uit de bestanden op de GDS-share: kies per dealer de administratie in de keuzelijst en klik op 'Instellingen opslaan'. Moet een dealer niet naar Exact? Kies dan '— Niet verwerken —'."/>
           <Border x:Name="bnrDealerHint" Visibility="Collapsed" Background="#FBF3DD" BorderBrush="#DCB53F" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
            <TextBlock x:Name="txtDealerHint" TextWrapping="Wrap" Foreground="#6B4E00"/></Border>
           <Border BorderBrush="#E2E5EE" BorderThickness="1" CornerRadius="4" Height="210">
@@ -953,7 +953,7 @@ function Update-Status {
   if (-not ($k -and $k.RefreshToken)) { $ontbreekt += T '3. de aanmelding bij Exact' }
   $dlrOpen = @($script:Rijen | Where-Object { $_.Administratie -eq '-' -and $_.Dealer } | ForEach-Object Dealer | Sort-Object -Unique)
   if ($dlrOpen.Count) { $ontbreekt += T '4. de Exact-administratie voor dealer {0}' ($dlrOpen -join ', ') }
-  elseif (-not $n) { $ontbreekt += T '4. de dealers en administraties' }
+  elseif (-not $n -and -not @(Get-DealersOverslaan).Count) { $ontbreekt += T '4. de dealers en administraties' }
   if ($ontbreekt.Count) {
     $C.bnrWelkom.Visibility = 'Visible'
     $C.txtWelkom.Text = (T 'Nog in te stellen (tabblad Instellingen): {0}. Daarna kan je hier bestanden ophalen en naar Exact sturen.' ($ontbreekt -join ', ')) +
@@ -967,6 +967,8 @@ function Get-DealerParen {
   if ($cfg.EolDealers -is [hashtable] -and $cfg.EolDealers.Count) { foreach ($d in ($cfg.EolDealers.Keys | Sort-Object)) { [pscustomobject]@{ Dealer = "$d"; Divisie = "$($cfg.EolDealers[$d])" } } }
   elseif ($cfg.EolDivisie) { [pscustomobject]@{ Dealer = $(if ($cfg.EolDealer) { "$($cfg.EolDealer)" } else { '*' }); Divisie = "$($cfg.EolDivisie)" } }
 }
+# Dealers die bewust niet naar Exact gaan (keuze '— Niet verwerken —'), bewaard als '000121;000400'
+function Get-DealersOverslaan { @("$($script:Cfg.EolDealersOverslaan)" -split '[;, ]+' | Where-Object { $_ }) }
 function Get-AdminNaam([string]$code) { $n = $script:Cfg.GuiAdminNamen; if ($n -is [hashtable] -and $n.ContainsKey($code)) { $n[$code] } else { '' } }
 
 # ================================================================= instellingen <-> scherm
@@ -994,6 +996,7 @@ function Show-Instellingen {
   Update-AdminKeuze @($paren | ForEach-Object { "$($_.Divisie)" })
   $script:Dealers.Clear()
   foreach ($p in $paren) { $r = New-Object EolDealerRij; $r.Dealer = $p.Dealer; $r.Administratie = "$($p.Divisie)"; $r.Naam = Get-AdminNaam $p.Divisie; $script:Dealers.Add($r) }
+  foreach ($d in (Get-DealersOverslaan)) { if (-not ($paren | Where-Object Dealer -eq $d)) { $r = New-Object EolDealerRij; $r.Dealer = $d; $r.Administratie = '-'; $r.Naam = ''; $script:Dealers.Add($r) } }
   $C.dgDealers.ItemsSource = $script:Dealers
   Add-DealersUitBestanden
 }
@@ -1004,7 +1007,10 @@ $script:AdminKeuze = New-Object 'Collections.ObjectModel.ObservableCollection[Eo
 $C.dgDealers.Tag = $script:AdminKeuze
 function Update-AdminKeuze([string[]]$extra) {
   $namen = $script:Cfg.GuiAdminNamen; if (-not ($namen -is [hashtable])) { $namen = @{} }
-  $codes = @($namen.Keys | Sort-Object { $namen[$_] }) + @($extra | Where-Object { $_ -and $_ -ne '0' })
+  # vaste eerste keuze: deze dealer niet naar Exact sturen
+  $niet = $script:AdminKeuze | Where-Object Code -eq '-' | Select-Object -First 1
+  if (-not $niet) { $niet = New-Object EolAdmin; $niet.Code = '-'; $niet.Tekst = T '— Niet verwerken —'; $script:AdminKeuze.Insert(0, $niet) }
+  $codes = @($namen.Keys | Sort-Object { $namen[$_] }) + @($extra | Where-Object { $_ -and $_ -ne '0' -and $_ -ne '-' })
   foreach ($code in $codes) {
     $tekst = if ($namen[$code]) { "$code   $($namen[$code])" } else { "$code" }
     $a = $script:AdminKeuze | Where-Object Code -eq $code | Select-Object -First 1
@@ -1031,7 +1037,7 @@ function Add-DealersUitBestanden {
 }
 function Update-DealerHint {
   $open = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and -not "$($_.Administratie)".Trim() } | ForEach-Object { "$($_.Dealer)".Trim() })
-  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
+  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and "$($_.Administratie)".Trim() -ne '-' -and -not "$($_.Dealer)".Trim() })
   $t = @()
   foreach ($v in @($script:VestigingMelding)) { if ($v) { $t += T 'Dealer {0} heeft meerdere vestigingen ({0}_02, {0}_03 ...): elke vestiging heeft nu een eigen rij en de rij {0} is weggehaald.' $v } }
   if ($open.Count) { $t += T "Kies nog de Exact-administratie voor dealer {0} en klik op 'Instellingen opslaan'." ($open -join ', ') }
@@ -1053,9 +1059,10 @@ function Save-Instellingen([switch]$Stil) {
   if ($C.txtGeenBtw.IsEnabled) { $h.EolGeenBtwCode = $C.txtGeenBtw.Text.Trim() }
   # dealer zonder administratie = nog niet ingesteld (wordt niet bewaard, komt terug bij het ophalen van de bestanden);
   # administratie zonder dealer = fout, anders verdwijnt die stilletjes
-  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and -not "$($_.Dealer)".Trim() })
+  $zonder = @($script:Dealers | Where-Object { "$($_.Administratie)".Trim() -and "$($_.Administratie)".Trim() -ne '-' -and -not "$($_.Dealer)".Trim() })
   if ($zonder.Count) { throw ((T 'Administratie {0} staat er zonder dealernummer.' (($zonder | ForEach-Object { "$($_.Administratie)".Trim() }) -join ', ')) + "`n`n" + (T 'Vul in de kolom Dealer het dealernummer in (het nummer in de bestandsnaam, bv. MUT_000123_...; met meerdere vestigingen onder één nummer ook het volgnummer, bv. 000092_02) of verwijder die rij.')) }
-  $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() })
+  $h.EolDealersOverslaan = (@($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() -eq '-' } | ForEach-Object { "$($_.Dealer)".Trim() } | Sort-Object -Unique) -join ';')
+  $paren = @($script:Dealers | Where-Object { "$($_.Dealer)".Trim() -and "$($_.Administratie)".Trim() -and "$($_.Administratie)".Trim() -ne '-' })
   foreach ($p in $paren) { if ("$($p.Administratie)".Trim() -notmatch '^\d+$') { throw (T "Dealer {0}: administratie '{1}' is geen nummer." $p.Dealer $p.Administratie) } }
   if ($paren.Count -eq 1) { $h.EolDealers = @{}; $h.EolDealer = "$($paren[0].Dealer)".Trim(); $h.EolDivisie = [int]"$($paren[0].Administratie)".Trim() }
   else { $d = @{}; foreach ($p in $paren) { $d["$($p.Dealer)".Trim()] = [int]"$($p.Administratie)".Trim() }; $h.EolDealers = $d; $h.EolDealer = ''; $h.EolDivisie = 0 }
@@ -1218,9 +1225,11 @@ function Get-Bestanden {
       $r.Dealer = $b.Dealer; $r.Bestand = $b.Bestand; $r.Kb = "$($b.Kb)"
       $r.Datum = try { [datetime]::ParseExact($b.Datum, 'yyyy-MM-dd HH:mm', $null).ToString('dd-MM-yyyy HH:mm') } catch { $b.Datum }
       $r.Aantal = if ($null -ne $b.Aantal) { if ($b.Soort -eq 'ACC') { T '{0} klant(en)' $b.Aantal } else { T '{0} boeking(en)' $b.Aantal } } else { '?' }
-      if ($b.Administratie) { $nm = Get-AdminNaam "$($b.Administratie)"; $r.Administratie = "$($b.Administratie)$(if ($nm) { "  ·  $nm" })" } else { $r.Administratie = '-' }
+      if ($b.Administratie) { $nm = Get-AdminNaam "$($b.Administratie)"; $r.Administratie = "$($b.Administratie)$(if ($nm) { "  ·  $nm" })" }
+      elseif ($b.Overslaan) { $r.Administratie = T '— Niet verwerken —' } else { $r.Administratie = '-' }
       $r.Kiesbaar = $true; $r.Status = T 'Klaar om te verwerken'; $r.StatusKleur = '#5C6379'
-      if (-not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = T 'Dealer niet ingesteld'; $r.StatusKleur = $Oranje }
+      if ($b.Overslaan -and -not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = T 'Niet verwerken (ingesteld)'; $r.StatusKleur = '#8A90A6' }
+      elseif (-not $b.Administratie) { $r.Kiesbaar = $false; $r.Status = T 'Dealer niet ingesteld'; $r.StatusKleur = $Oranje }
       elseif ($b.Fout) { $r.Kiesbaar = $false; $r.Status = T 'Onleesbaar: {0}' $b.Fout; $r.StatusKleur = $Rood }
       elseif ($b.TeRecent) { $r.Kiesbaar = $false; $r.Status = T 'Nog aan het binnenkomen (< 2 min)'; $r.StatusKleur = $Oranje }
       if ($r.Kiesbaar -and $script:LaatsteStatus.ContainsKey($b.Bestand)) { $s = $script:LaatsteStatus[$b.Bestand]; $r.Status = $s[0]; $r.StatusKleur = $s[1] }
@@ -2569,6 +2578,9 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch '^(aim|krediet)|klanten') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'nietverwerken') {   # alle dealers zonder administratie op '— Niet verwerken —' zetten, opslaan, bestanden opnieuw ophalen
+    Get-Bestanden; Wait-Gui; foreach ($r in $script:Dealers) { if (-not "$($r.Administratie)".Trim()) { $r.Administratie = '-' } }; Save-Instellingen; Get-Bestanden; Wait-Gui
+  }
   if ($env:EOL_GUI_TEST -eq 'stippen') { $C.tabs.SelectedItem = $C.tabInstellingen }   # instellingen: bewaard wachtwoord/secret = 5 bolletjes
   if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedItem = $C.tabInstellingen; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
   if ($env:EOL_GUI_TEST -match '^aim') {   # AIM-tabblad: boekjaren ophalen (bij het openen), bestand maken, eventueel inhoud/afdruk
