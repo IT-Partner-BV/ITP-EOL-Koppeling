@@ -121,6 +121,8 @@ foreach ($r in @(
 @('Nog aan het binnenkomen (< 2 min)', 'Encore en cours d''arrivée (< 2 min)', 'Still arriving (< 2 min)'),
 @('Geen ACC- of MUT-bestanden in {0}. Alles is verwerkt.', 'Aucun fichier ACC ou MUT dans {0}. Tout est traité.', 'No ACC or MUT files in {0}. Everything has been processed.'),
 @('{0} bestand(en) in {1} - opgehaald om {2}', '{0} fichier(s) dans {1} - récupéré(s) à {2}', '{0} file(s) in {1} - fetched at {2}'),
+@('{0} verborgen (Niet verwerken)', '{0} masqué(s) (Ne pas traiter)', '{0} hidden (Do not process)'),
+@('{0} bestand(en) van dealers op Niet verwerken worden niet getoond.', '{0} fichier(s) de concessionnaires sur Ne pas traiter ne sont pas affichés.', '{0} file(s) of dealers set to Do not process are not shown.'),
 @('Vink eerst de bestanden aan die je wil verwerken.', 'Cochez d''abord les fichiers à traiter.', 'First select the files you want to process.'),
 @('Selecteer eerst een bestand in de lijst.', 'Sélectionnez d''abord un fichier dans la liste.', 'Select a file in the list first.'),
 @('Er loopt al een verwerking. Wacht tot ze klaar is.', 'Un traitement est déjà en cours. Attendez qu''il soit terminé.', 'Processing is already running. Wait until it is finished.'),
