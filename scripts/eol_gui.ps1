@@ -422,7 +422,7 @@ $HoofdXaml = @'
           <StackPanel>
            <TextBlock x:Name="txtNieuw" FontWeight="SemiBold" Foreground="#17683F" TextWrapping="Wrap"/>
            <TextBlock x:Name="txtNieuwLijst" Foreground="#1B2137" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
-           <Button x:Name="btnNieuwBekijk" Style="{StaticResource Knop}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Klanten bekijken"/>
+           <Button x:Name="btnNieuwBekijk" Style="{StaticResource Knop}" HorizontalAlignment="Left" Margin="0,8,0,0" Background="#17683F" BorderBrush="#17683F" Foreground="White" FontWeight="SemiBold"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE716;"/><TextBlock Text="Klanten bekijken"/></StackPanel></Button>
           </StackPanel>
          </Border>
          <ItemsControl x:Name="lstFouten" Margin="12,10,12,0">
