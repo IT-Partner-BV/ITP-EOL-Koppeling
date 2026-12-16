@@ -791,7 +791,8 @@ function Confirm-Kostendrager([string]$code, [string]$oms) {
     } catch {
       # Exact zegt dat hij al bestaat, maar het opzoeken vond hem niet (andere schrijfwijze, opzoekfout, ...):
       # dan gewoon gebruiken. Klopt de code toch niet, dan weigert Exact de boeking zelf met een duidelijke melding.
-      if ("$($_.Exception.Message)" -match 'bestaat reeds|already exists') {
+      # Exact antwoordt in de taal van de gebruiker: NL "Gegeven bestaat reeds", FR "Données existantes", EN "already exists".
+      if ("$($_.Exception.Message)" -match 'bestaat reeds|bestaat al|already exist|existante|existe d[eé]j[aà]|bereits vorhanden') {
         Write-Host "  kostendrager $code bestond al in Exact (niet gevonden bij het opzoeken), wordt gebruikt" -ForegroundColor DarkYellow
       } else { throw "kostendrager '$code' aanmaken lukte niet: $($_.Exception.Message)" }
     }
