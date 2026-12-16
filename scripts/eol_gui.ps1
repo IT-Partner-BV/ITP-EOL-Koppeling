@@ -1086,7 +1086,9 @@ function Get-Bestanden {
     }
     $script:ShareOk = $true; Update-Status
     $script:Rijen.Clear()
-    foreach ($b in @($j.Bestanden)) {
+    # bestanden van dealers op '— Niet verwerken —' niet tonen (enkel geteld, vermeld onderaan)
+    $verborgen = @($j.Bestanden | Where-Object { $_.Overslaan -and -not $_.Administratie }).Count
+    foreach ($b in @($j.Bestanden | Where-Object { -not ($_.Overslaan -and -not $_.Administratie) })) {
       $r = New-Object EolRij
       $r.Soort = $b.Soort; $r.SoortKleur = if ($b.Soort -eq 'ACC') { '#1F2D6C' } else { '#A9822A' }
       $r.Dealer = $b.Dealer; $r.Bestand = $b.Bestand; $r.Kb = "$($b.Kb)"
@@ -1104,10 +1106,10 @@ function Get-Bestanden {
       $script:Rijen.Add($r)
     }
     $C.lblLeeg.Visibility = if ($script:Rijen.Count) { 'Collapsed' } else { 'Visible' }
-    if (-not $script:Rijen.Count) { $C.lblLeeg.Text = T 'Geen ACC- of MUT-bestanden in {0}. Alles is verwerkt.' $j.Map }
+    if (-not $script:Rijen.Count) { $C.lblLeeg.Text = (T 'Geen ACC- of MUT-bestanden in {0}. Alles is verwerkt.' $j.Map) + $(if ($verborgen) { ' ' + (T '{0} bestand(en) van dealers op Niet verwerken worden niet getoond.' $verborgen) }) }
     Update-Teller
     Add-DealersUitBestanden; Update-Status
-    Set-Voet (T '{0} bestand(en) in {1} - opgehaald om {2}' $script:Rijen.Count $j.Map $((Get-Date).ToString('HH:mm')))
+    Set-Voet ($(if ($verborgen) { (T '{0} verborgen (Niet verwerken)' $verborgen) + '  ·  ' }) + (T '{0} bestand(en) in {1} - opgehaald om {2}' $script:Rijen.Count $j.Map $((Get-Date).ToString('HH:mm'))))
   } 'Bestanden ophalen van de GDS-share'
 }
 
