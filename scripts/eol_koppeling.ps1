@@ -736,11 +736,31 @@ function Get-EolLand([string]$c) {
   if ($c.Length -eq 3) { return $script:LandIso3[$c] }
   $null
 }
+# Btw-nummer zoals Exact het wil: landprefix + cijfers, zonder spaties/punten/streepjes. Het DMS geeft vaak 'BE 0123.456.789',
+# '0123456789' of het oude Belgische nummer met 9 cijfers. Belgisch = BE + 10 cijfers (eerste 0 of 1) met mod-97-controle,
+# anders weigert Exact de klant ("Ongeldig btw-nummer" / "Numéro de TVA invalide"). Ongeldig = niet meesturen.
+function Get-EolBtw([string]$btw, [string]$land) {
+  $s = ("$btw".ToUpper() -replace '[^A-Z0-9]', '')
+  if (-not $s) { return @{ Waarde = ''; Ongeldig = $true } }
+  $pre = ''; $rest = $s
+  if ($s -match '^([A-Z]{2})(.*)$') { $pre = $Matches[1]; $rest = $Matches[2] }
+  elseif ($land) { $pre = $(if ($land -eq 'GR') { 'EL' } else { $land }) }
+  if ($rest -notmatch '\d') { return @{ Waarde = $s; Ongeldig = $true } }   # bv. 'NEANT', 'PARTICULIER'
+  if ($pre -eq 'BE') {
+    if ($rest -match '^\d{9}$') { $rest = "0$rest" }
+    $ok = $rest -match '^[01]\d{9}$'
+    if ($ok) { $ok = (97 - ([int64]$rest.Substring(0, 8) % 97)) -eq [int]$rest.Substring(8, 2) }
+    if (-not $ok) { return @{ Waarde = $s; Ongeldig = $true } }
+  }
+  @{ Waarde = "$pre$rest"; Ongeldig = $false }
+}
 function Get-AccountBody($a) {
   $b = [ordered]@{ Name = $a.Name; Phone = $a.Phone; Fax = $a.Fax; Blocked = $a.Blocked; IsSales = $a.IsSales; VATNumber = $a.VATNumber
                    AddressLine1 = $a.AddressLine1; AddressLine2 = $a.AddressLine2; AddressLine3 = $a.AddressLine3; Postcode = $a.Postcode; City = $a.City }
   $land = Get-EolLand $a.Country
   if ($land) { $b.Country = $land }
+  if ("$($a.VATNumber)".Trim()) { $v = Get-EolBtw $a.VATNumber $land
+    if ($v.Ongeldig) { $b.Remove('VATNumber'); $b['_BtwWeg'] = "$($a.VATNumber)".Trim() } else { $b.VATNumber = $v.Waarde } }
   if ($a.IsSupplier) { $b.IsSupplier = $true }
   if ($a.Status) { $b.Status = $a.Status }
   if ($a.SearchCode) { $b.SearchCode = $a.SearchCode }
@@ -767,6 +787,8 @@ function Invoke-AccBestand($f) {
         else { $bvWeg = "$($a.PaymentConditionSales)".Trim() }
       }
       $body = Get-AccountBody $a
+      if ($body.Contains('_BtwWeg')) { $bw = $body['_BtwWeg']; $body.Remove('_BtwWeg')
+        Write-Host "  LET OP klant $($a.Code) $($a.Name): btw-nummer '$bw' uit het DMS is ongeldig; het btw-nummer in Exact blijft ongewijzigd" -ForegroundColor Yellow }
       if ($bvWeg) { $body.Remove('PaymentConditionSales')
         Write-Host "  LET OP klant $($a.Code) $($a.Name): betalingsvoorwaarde '$bvWeg' uit het DMS bestaat niet in administratie $Divisie; de betalingsvoorwaarde in Exact blijft ongewijzigd" -ForegroundColor Yellow }
       if (-not $body.Contains('Country')) {
@@ -780,9 +802,19 @@ function Invoke-AccBestand($f) {
       $gelijk = $id -and (Test-KlantGelijk $body $bestaand)
       if ($Proef) { Write-Host "  (proef) klant $($a.Code) $($a.Name): $(if ($gelijk) { 'ongewijzigd' } elseif ($id) { 'bijwerken' } else { 'NIEUW aanmaken' })"; if (-not $id) { $script:Klanten[$a.Code] = "<nieuw $($a.Code)>"; Add-KlantLog $a $body $f.Name 'Nieuw' } elseif (-not $gelijk) { Add-KlantLog $a $body $f.Name 'Bijgewerkt' }; continue }
       if ($gelijk) { Write-Host "  klant $($a.Code) $($a.Name): ongewijzigd" -ForegroundColor DarkGray; continue }
-      if ($id) { $null = Invoke-Eol PUT "crm/Accounts(guid'$id')" $body; $hoe = 'bijgewerkt'
+      # Weigert Exact het btw-nummer toch (formaat van een ander land, ...): opnieuw zonder btw-nummer (dat in Exact blijft).
+      # Exact antwoordt in de taal van de gebruiker: NL btw, FR TVA, EN VAT.
+      $methode = if ($id) { 'PUT' } else { 'POST' }; $pad = if ($id) { "crm/Accounts(guid'$id')" } else { 'crm/Accounts' }
+      if (-not $id) { $body.Code = $a.Code }
+      try { $r = Invoke-Eol $methode $pad $body }
+      catch {
+        if (-not ($body.Contains('VATNumber') -and "$($body.VATNumber)".Trim() -and "$($_.Exception.Message)" -match '(?i)btw|TVA|VAT')) { throw }
+        $bw = $body.VATNumber; $body.Remove('VATNumber'); $r = Invoke-Eol $methode $pad $body
+        Write-Host "  LET OP klant $($a.Code) $($a.Name): btw-nummer '$bw' geweigerd door Exact; het btw-nummer in Exact blijft ongewijzigd" -ForegroundColor Yellow
+      }
+      if ($id) { $hoe = 'bijgewerkt'
         if ($bestaand) { foreach ($k in $body.Keys) { try { $bestaand.$k = $body[$k] } catch {} } } }
-      else { $body.Code = $a.Code; $r = Invoke-Eol POST 'crm/Accounts' $body; $id = $r.d.ID; $script:Klanten[$a.Code] = $id; $hoe = 'aangemaakt'
+      else { $id = $r.d.ID; $script:Klanten[$a.Code] = $id; $hoe = 'aangemaakt'
         if ($null -ne $script:KlantInfo) { $nw = [pscustomobject]$body; $nw | Add-Member ID $id -Force; $script:KlantInfo[$a.Code.Trim()] = $nw } }
       Add-Register 'Klant' "$Voor$($a.Code)" $id $f.Name $hoe
       Add-KlantLog $a $body $f.Name $(if ($hoe -eq 'aangemaakt') { 'Nieuw' } else { 'Bijgewerkt' })
