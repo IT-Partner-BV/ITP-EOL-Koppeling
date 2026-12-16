@@ -470,7 +470,7 @@ $HoofdXaml = @'
           <TextBlock Style="{StaticResource Lbl}" Text="Wachtwoord"/>
           <DockPanel>
            <Button x:Name="btnSharePwOog" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="6,0,0,0" Padding="10,0" ToolTip="Wachtwoord tonen"><TextBlock x:Name="icoSharePwOog" FontFamily="Segoe MDL2 Assets" Text="&#xE7B3;" VerticalAlignment="Center"/></Button>
-           <Grid><PasswordBox x:Name="pwdShare"/><TextBox x:Name="txtSharePw" Visibility="Collapsed"/></Grid>
+           <Grid><PasswordBox x:Name="pwdShare"/><TextBlock x:Name="stipShare" Text="&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;" Foreground="#5C6379" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/><TextBox x:Name="txtSharePw" Visibility="Collapsed"/></Grid>
           </DockPanel>
           <TextBlock x:Name="lblShareKluis" Style="{StaticResource Uitleg}" Margin="0,4,0,8"/>
           <StackPanel Orientation="Horizontal"><Button x:Name="btnShareTest" Style="{StaticResource Knop}" Content="Opslaan en verbinding testen"/></StackPanel>
@@ -488,7 +488,7 @@ $HoofdXaml = @'
           <TextBlock Style="{StaticResource Uitleg}" Text="Maak eenmalig een app aan in Exact Online (Import/Export &gt; App-registraties) en neem de Client ID en het Client secret hier over. De Redirect URI moet letter voor letter gelijk zijn aan die in Exact."/>
           <TextBlock Style="{StaticResource Lbl}" Text="Exact-omgeving"/><TextBox x:Name="txtEolUrl"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Client ID"/><TextBox x:Name="txtClientId"/>
-          <TextBlock Style="{StaticResource Lbl}" Text="Client secret"/><PasswordBox x:Name="pwdSecret"/>
+          <TextBlock Style="{StaticResource Lbl}" Text="Client secret"/><Grid><PasswordBox x:Name="pwdSecret"/><TextBlock x:Name="stipSecret" Text="&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;" Foreground="#5C6379" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/></Grid>
           <TextBlock x:Name="lblSecret" Style="{StaticResource Uitleg}" Margin="0,4,0,0"/>
           <TextBlock Style="{StaticResource Lbl}" Text="Redirect URI"/><TextBox x:Name="txtRedirect"/>
          </StackPanel>
@@ -795,6 +795,7 @@ function Update-Status {
   }
   # exact
   $k = Get-ExactKluis
+  Update-PwStippen
   $C.lblSecret.Text = if ($k -and $k.ClientSecret) { T 'Secret is bewaard (versleuteld). Leeg laten = niet wijzigen.' } else { T 'Nog geen secret bewaard.' }
   if ($k -and $k.RefreshToken) {
     $verniewd = $null; try { $verniewd = [datetime]$k.Vernieuwd } catch {}
@@ -2099,12 +2100,21 @@ function Set-SharePwZicht([bool]$zicht) {
     $C.txtSharePw.Text = ''; $script:PwBewaard = $null; $C.txtSharePw.Visibility = 'Collapsed'; $C.pwdShare.Visibility = 'Visible'
     $C.icoSharePwOog.Text = [string][char]0xE7B3; $C.btnSharePwOog.ToolTip = T 'Wachtwoord tonen'
   }
-  $script:PwSync = $true
+  $script:PwSync = $true; Update-PwStippen
 }
 $C.txtSharePw.Add_TextChanged({
   if (-not $script:PwSync) { return }
   if ($null -ne $script:PwBewaard -and $C.txtSharePw.Text -ceq $script:PwBewaard) { $C.pwdShare.Clear() } else { $C.pwdShare.Password = $C.txtSharePw.Text }
 })
+# Iets bewaard maar het veld leeg = 5 bolletjes tonen (enkel als bewijs dat er ooit iets ingevuld is, niet het echte
+# wachtwoord/secret). Verdwijnt zodra er getypt wordt; leeg laten = bewaarde waarde blijft.
+function Update-PwStippen {
+  $k = Get-ExactKluis
+  $C.stipSecret.Visibility = if ($k -and $k.ClientSecret -and -not $C.pwdSecret.SecurePassword.Length) { 'Visible' } else { 'Collapsed' }
+  $C.stipShare.Visibility = if ((Test-Path $ShareKluis) -and -not $C.pwdShare.SecurePassword.Length -and $C.pwdShare.Visibility -eq 'Visible') { 'Visible' } else { 'Collapsed' }
+}
+$C.pwdSecret.Add_PasswordChanged({ Update-PwStippen })
+$C.pwdShare.Add_PasswordChanged({ Update-PwStippen })
 $C.btnSharePwOog.Add_Click({ Invoke-Veilig { Set-SharePwZicht ($C.txtSharePw.Visibility -ne 'Visible') } })
 $C.btnShareTest.Add_Click({ Invoke-Veilig { Save-Instellingen; $C.tabs.SelectedIndex = 0; Get-Bestanden } })
 $C.btnAanmelden.Add_Click({ Invoke-Veilig { Open-ExactAanmelding } })
@@ -2190,6 +2200,7 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   elseif ($env:EOL_GUI_TEST -match 'afdruk' -and $env:EOL_GUI_TEST -notmatch 'klanten') { Get-Bestanden; Wait-Gui; $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq $(if ($env:EOL_GUI_TEST -match 'acc') { 'ACC' } else { 'MUT' }) })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'inhoud') { $C.dgBestanden.SelectedItem = @($script:Rijen | Where-Object { $_.Soort -eq 'MUT' })[0]; Show-Inhoud; Wait-Gui }
   if ($env:EOL_GUI_TEST -match 'proefbekijk') { foreach ($r in $script:Rijen) { if ($r.Kiesbaar) { $r.Kies = $true } }; Start-Verwerking -Proef; Wait-Gui; Wait-Gui; Show-ProefBoekingen }
+  if ($env:EOL_GUI_TEST -eq 'stippen') { $C.tabs.SelectedIndex = 1 }   # instellingen: bewaard wachtwoord/secret = 5 bolletjes
   if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
