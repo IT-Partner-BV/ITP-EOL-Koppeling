@@ -88,7 +88,7 @@ $Voor = ''   # voorvoegsel register-sleutel: "<dealer>|" bij meerdere dealers
 #   2. "<dealer>_<volgnr>" als het dealernummer meerdere vestigingen heeft (zie hieronder)
 #   3. anders "<dealer>" (één vestiging, zoals bij de meeste dealers: _01)
 function Get-EolBestanden([string]$Map) {
-  $ingesteld = @($Paren | ForEach-Object { "$($_.Dealer)" })
+  $ingesteld = @(@($Paren | ForEach-Object { "$($_.Dealer)" }) + @($Overslaan))   # ook "niet verwerken": een vestiging (000092_02) blijft zo herkend
   $lijst = @(Get-ChildItem -LiteralPath $Map -File | Where-Object { $_.Name -match '^(ACC|MUT)_(\d+)_.*\.xml$' } | ForEach-Object {
     $null = $_.Name -match '^(ACC|MUT)_(\d+)_(?:(\d+)_)?'
     [pscustomobject]@{ Bestand = $_; Soort = $Matches[1].ToUpper(); Nummer = $Matches[2]; Volgnr = "$($Matches[3])" } })
