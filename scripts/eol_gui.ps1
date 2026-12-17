@@ -605,6 +605,7 @@ $DetailXaml = @'
   <Border DockPanel.Dock="Top" Background="#1F2D6C" Padding="20,12">
    <DockPanel>
     <Button x:Name="btnAfdruk" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Volledige inhoud afdrukken (of als PDF bewaren via Microsoft Print to PDF)"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE749;"/><TextBlock Text="Afdrukken"/></StackPanel></Button>
+    <Button x:Name="btnPdf" DockPanel.Dock="Right" Style="{StaticResource Knop}" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Volledige inhoud als PDF-bestand bewaren"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE8A5;"/><TextBlock Text="PDF"/></StackPanel></Button>
     <StackPanel><TextBlock x:Name="t1" Foreground="White" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="t2" Foreground="#C9CFE6" FontSize="12" TextWrapping="Wrap"/></StackPanel>
    </DockPanel>
   </Border>
@@ -1283,6 +1284,8 @@ function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSele
   if ($Afdruk) {   # $Afdruk geeft een FlowDocument terug
     $script:DetailAfdruk = $Afdruk; $script:DetailTitel = $titel; $ba = $d.FindName('btnAfdruk'); $ba.Visibility = 'Visible'
     $ba.Add_Click({ Invoke-Veilig { Invoke-Afdrukken (& $script:DetailAfdruk) $script:DetailTitel } })
+    $bp = $d.FindName('btnPdf'); $bp.Visibility = 'Visible'
+    $bp.Add_Click({ Invoke-Veilig { Invoke-Afdrukken (& $script:DetailAfdruk) $script:DetailTitel -Pdf } })
   }
   $d.FindName('t1').Text = $titel; $d.FindName('t2').Text = $sub
   $g1.ItemsSource = $tabel1.DefaultView
@@ -1295,7 +1298,7 @@ function Show-Detail([string]$titel, [string]$sub, $tabel1, [scriptblock]$opSele
     if ($tabel1.Rows.Count) { $g1.SelectedIndex = 0 }
   }
   if ($Schermafdruk) {   # testmodus
-    if ($Afdruk -and $env:EOL_GUI_TEST -match 'afdruk') { Invoke-Afdrukken (& $Afdruk) $titel }
+    if ($Afdruk -and $env:EOL_GUI_TEST -match 'afdruk') { Invoke-Afdrukken (& $Afdruk) $titel -Pdf:($env:EOL_GUI_TEST -match 'pdf') }
     $d.Owner = $null; $d.WindowStartupLocation = 'Manual'; $d.Left = -3000; $d.Top = 0; $d.Show(); $d.UpdateLayout(); $d.Dispatcher.Invoke([action] {}, 'ApplicationIdle')
     $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$d.ActualWidth, [int]$d.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
     $bmp.Render($d); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
@@ -1475,11 +1478,20 @@ function Add-AfdrukTabel($doc, $kol, $rijen, [string]$kopKleur = '#EEF0F7') {
   $doc.Blocks.Add($t)
 }
 function Format-AfdrukBedrag($v) { if ("$v" -eq '') { '' } else { try { ([decimal]$v).ToString('N2', $NL) } catch { "$v" } } }
-function Invoke-Afdrukken($doc, [string]$naam) {
+function Invoke-Afdrukken($doc, [string]$naam, [switch]$Pdf) {
   Initialize-AfdrukType
   $marge = 40
-  if ($env:EOL_GUI_TEST -match 'afdruk') {   # testmodus: A4 liggend, eerste 2 pagina's als PNG
+  if ($env:EOL_GUI_TEST -match 'afdruk' -and -not $Pdf) {   # testmodus: A4 liggend, eerste 2 pagina's als PNG
     $b = 1123; $h = 794
+  } elseif ($Pdf) {   # PDF: eigen 'opslaan als' met voorgestelde naam, daarna stil via Microsoft Print to PDF (zie Save-EolPdf)
+    if (-not (@([System.Drawing.Printing.PrinterSettings]::InstalledPrinters) -contains 'Microsoft Print to PDF')) {
+      Show-Melding (T 'De printer "Microsoft Print to PDF" is niet geïnstalleerd op deze pc. Gebruik Afdrukken en kies een andere PDF-printer.') 'PDF' 'Warning'; return }
+    $voorstel = (("$naam" -replace '\.xml\b', '' -replace '[\\/:*?"<>|]', '-' -replace '\s+', ' ').Trim() + ' ' + (Get-Date -Format 'yyyy-MM-dd HHmm')).Trim()
+    $sd = New-Object Microsoft.Win32.SaveFileDialog; $sd.Title = T 'PDF bewaren'; $sd.Filter = 'PDF (*.pdf)|*.pdf'; $sd.DefaultExt = '.pdf'; $sd.AddExtension = $true
+    $sd.FileName = $voorstel; $sd.InitialDirectory = $(if ($script:PdfMap -and (Test-Path $script:PdfMap)) { $script:PdfMap } else { [Environment]::GetFolderPath('MyDocuments') })
+    if ($env:EOL_GUI_PDF) { $sd.FileName = $env:EOL_GUI_PDF } elseif (-not $sd.ShowDialog($W)) { return }   # test: vast pad, geen venster
+    $script:PdfMap = Split-Path $sd.FileName
+    $b = 1122.52; $h = 793.7   # A4 liggend in WPF-eenheden (1/96 inch)
   } else {
     $pd = New-Object Windows.Controls.PrintDialog; $pd.UserPageRangeEnabled = $true
     try { $pd.PrintTicket.PageOrientation = [System.Printing.PageOrientation]::Landscape } catch {}
@@ -1488,7 +1500,7 @@ function Invoke-Afdrukken($doc, [string]$naam) {
   }
   $doc.PageWidth = $b; $doc.PageHeight = $h; $doc.ColumnWidth = $b; $doc.PagePadding = New-Object Windows.Thickness $marge, $marge, $marge, ($marge + 14)
   $pag = New-Object EolVoetPaginator (([Windows.Documents.IDocumentPaginatorSource]$doc).DocumentPaginator), $naam, (T 'Pagina {0} van {1}'), $marge
-  if ($env:EOL_GUI_TEST -match 'afdruk') {
+  if ($env:EOL_GUI_TEST -match 'afdruk' -and -not $Pdf) {
     for ($i = 0; $i -lt [Math]::Min(2, $pag.PageCount); $i++) {
       $v = $pag.GetPage($i).Visual; $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap($b, $h, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
       $wit = New-Object Windows.Media.DrawingVisual; $dc = $wit.RenderOpen(); $dc.DrawRectangle([Windows.Media.Brushes]::White, $null, (New-Object Windows.Rect 0, 0, $b, $h)); $dc.Close(); $bmp.Render($wit); $bmp.Render($v)
@@ -1498,7 +1510,37 @@ function Invoke-Afdrukken($doc, [string]$naam) {
     [IO.File]::WriteAllText(($Schermafdruk -replace '\.png$', '-afdruk.txt'), "paginas=$($pag.PageCount)")
     return
   }
+  if ($Pdf) { Save-EolPdf $pag $naam $sd.FileName $b $h; return }
   $pd.PrintDocument($pag, $naam)
+}
+# PDF zonder afdrukvenster: elke pagina als beeld (200 dpi) naar Microsoft Print to PDF met PrintToFile = vaste bestandsnaam.
+# (De printer zelf kan geen naam voorstellen, en XpsPrint met uitvoerbestand is verouderd en faalt op Windows 11.)
+function Save-EolPdf($pag, [string]$naam, [string]$pad, [double]$b, [double]$h) {
+  Add-Type -AssemblyName System.Drawing
+  $W.Cursor = [Windows.Input.Cursors]::Wait
+  try {
+    $pag.ComputePageCount()
+    $script:PdfPag = $pag; $script:PdfNr = 0; $script:PdfB = $b; $script:PdfH = $h
+    $pd = New-Object System.Drawing.Printing.PrintDocument; $pd.DocumentName = $naam
+    $pd.PrinterSettings.PrinterName = 'Microsoft Print to PDF'; $pd.PrinterSettings.PrintToFile = $true; $pd.PrinterSettings.PrintFileName = $pad
+    $pd.DefaultPageSettings.Landscape = $true; $pd.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins 0, 0, 0, 0
+    $a4 = @($pd.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq 'A4' })[0]; if ($a4) { $pd.DefaultPageSettings.PaperSize = $a4 }
+    $pd.PrintController = New-Object System.Drawing.Printing.StandardPrintController   # geen 'bezig met afdrukken'-venster
+    $pd.Add_PrintPage({ param($z, $e)
+      $dpi = 200; $pb = $script:PdfB; $ph = $script:PdfH
+      $bmp = New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]($pb * $dpi / 96)), ([int]($ph * $dpi / 96)), $dpi, $dpi, ([Windows.Media.PixelFormats]::Pbgra32)
+      $wit = New-Object Windows.Media.DrawingVisual; $dc = $wit.RenderOpen(); $dc.DrawRectangle([Windows.Media.Brushes]::White, $null, (New-Object Windows.Rect 0, 0, $pb, $ph)); $dc.Close()
+      $bmp.Render($wit); $bmp.Render($script:PdfPag.GetPage($script:PdfNr).Visual)
+      $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+      $ms = New-Object IO.MemoryStream; $enc.Save($ms); $img = [System.Drawing.Image]::FromStream($ms)
+      try { $e.Graphics.DrawImage($img, $e.PageBounds) } finally { $img.Dispose(); $ms.Dispose() }
+      $script:PdfNr++; $e.HasMorePages = $script:PdfNr -lt $script:PdfPag.PageCount })
+    if (Test-Path -LiteralPath $pad) { Remove-Item -LiteralPath $pad -ErrorAction Stop }   # overschrijven (de printer weigert soms een bestaand bestand)
+    $pd.Print()
+  } finally { $W.Cursor = $null }
+  if (-not (Test-Path -LiteralPath $pad)) { throw (T 'Het PDF-bestand werd niet aangemaakt: {0}' $pad) }
+  Set-Voet (T 'PDF bewaard: {0}' $pad)
+  if ($env:EOL_GUI_TEST -notmatch 'pdf') { Start-Process -FilePath $pad }
 }
 # Inhoud van één of meer bestanden ($script:ToonSets: Bestand, Soort, Dealer, Administratie, Fout, Klanten, Boekingen).
 function Add-AccAfdruk($doc, $klanten) {
