@@ -276,6 +276,11 @@ foreach ($r in @(
 @('Maak eenmalig een app aan in Exact Online (Import/Export > App-registraties) en neem de Client ID en het Client secret hier over. De Redirect URI moet letter voor letter gelijk zijn aan die in Exact.', 'Créez une seule fois une app dans Exact Online (Import/Export > Enregistrements d''apps) et reprenez ici le Client ID et le Client secret. La Redirect URI doit être identique, caractère par caractère, à celle d''Exact.', 'Create an app once in Exact Online (Import/Export > App registrations) and copy the Client ID and Client secret here. The Redirect URI must match the one in Exact character by character.'),
 @('Exact kent het land (of de provincie) van de klant niet. Kijk de landcode van de klant na in het DMS (2 letters, bv. BE of FR) en verwerk het bestand opnieuw.', 'Exact ne reconnaît pas le pays (ou la province) du client. Vérifiez le code pays du client dans le DMS (2 lettres, p. ex. BE ou FR) puis traitez à nouveau le fichier.', 'Exact does not recognise the customer''s country (or province). Check the customer''s country code in the DMS (2 letters, e.g. BE or FR) and process the file again.'),
 @('Afdrukken', 'Imprimer', 'Print'),
+@('PDF bewaren', 'Enregistrer en PDF', 'Save as PDF'),
+@('PDF bewaard: {0}', 'PDF enregistré : {0}', 'PDF saved: {0}'),
+@('Het PDF-bestand werd niet aangemaakt: {0}', 'Le fichier PDF n''a pas été créé : {0}', 'The PDF file was not created: {0}'),
+@('Volledige inhoud als PDF-bestand bewaren', 'Enregistrer tout le contenu en fichier PDF', 'Save the full content as a PDF file'),
+@('De printer "Microsoft Print to PDF" is niet geïnstalleerd op deze pc. Gebruik Afdrukken en kies een andere PDF-printer.', 'L''imprimante « Microsoft Print to PDF » n''est pas installée sur ce PC. Utilisez Imprimer et choisissez une autre imprimante PDF.', 'The "Microsoft Print to PDF" printer is not installed on this PC. Use Print and choose another PDF printer.'),
 @('Wachtwoord tonen', 'Afficher le mot de passe', 'Show password'),
 @('Wachtwoord verbergen', 'Masquer le mot de passe', 'Hide password'),
 # ---- AIM-rapport (Volvo)
