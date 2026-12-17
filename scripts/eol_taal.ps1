@@ -588,6 +588,9 @@ $script:EolPatronen = @(
 @('^OFFLINE: (\d+) boekingen zoals ze naar Exact zouden gaan \(met fictieve id''s\): ', 'HORS LIGNE : $1 écriture(s) telles qu''elles iraient vers Exact (avec des id fictifs) : ', 'OFFLINE: $1 entries as they would go to Exact (with dummy ids): '),
 @('^Klaar, geen fouten\.$', 'Terminé, aucune erreur.', 'Done, no errors.'),
 @('^(\d+) fout\(en\):$', '$1 erreur(s) :', '$1 error(s):'),
+@('^(\s*)(\S+\.XML): Klant ', '$1$2 : Client ', '$1$2: Customer '),
+@('^(\s*)(\S+\.XML): Verkoop ', '$1$2 : Vente ', '$1$2: Sales entry '),
+@('^(\s*)(\S+\.XML): Memoriaal ', '$1$2 : Opération diverse ', '$1$2: General journal entry '),
 @('^Duur: ', 'Durée : ', 'Duration: '),
 @(', Exact API nog (\d+) aanroepen vandaag$', ', API Exact : encore $1 appels aujourd''hui', ', Exact API: $1 calls left today'),
 @('^Opzoektabellen ophalen uit Exact\.\.\.$', 'Récupération des tables de référence depuis Exact...', 'Fetching lookup tables from Exact...'),
@@ -616,7 +619,25 @@ $script:EolPatronen = @(
 @('^Let op: (\d+) bestand\(en\) van een dealer/vestiging zonder Exact-administratie, overgeslagen \(Instellingen > 4\): ', 'Attention : $1 fichier(s) d''un concessionnaire/site sans administration Exact, ignoré(s) (Paramètres > 4) : ', 'Note: $1 file(s) of a dealer/branch without an Exact administration, skipped (Settings > 4): '),
 @('^(\s*)kostendrager aangemaakt: ', '$1unité de coût créée : ', '$1cost unit created: '),
 @('^(\s*)\(proef\) kostendrager (\S+) ''(.*)'' zou aangemaakt worden$', '$1(test) l''unité de coût $2 « $3 » serait créée', '$1(test) cost unit $2 ''$3'' would be created'),
-@('^(\s*)kostendrager (\S+) bestond al in Exact \(niet gevonden bij het opzoeken\), wordt gebruikt$', '$1l''unité de coût $2 existait déjà dans Exact, elle est utilisée', '$1cost unit $2 already existed in Exact and is used'),
+@('^(\s*)LET OP: EolGeenBtwCode ''(.*)'' bestaat niet of is geblokkeerd in administratie (\S+) -> afrondingen tot 0,01 gaan naar de btw van de grootste regel, andere regels zonder btw geven een fout$', '$1ATTENTION : le code TVA « $2 » (Paramètres > 5. TVA) n''existe pas ou est bloqué dans l''administration $3 -> les arrondis jusqu''à 0,01 vont dans la TVA de la plus grande ligne, les autres lignes sans TVA donnent une erreur', '$1NOTE: VAT code ''$2'' (Settings > 5. VAT) does not exist or is blocked in administration $3 -> roundings up to 0.01 go to the VAT of the largest line, other lines without VAT give an error'),
+@('^(\s*)btw-code voor regels zonder btw \(bv\. afronding (\S+)\): GEEN \(zet EolGeenBtwCode in klant\.psd1; zie -BtwLijst\)$', '$1code TVA pour les lignes sans TVA (p. ex. arrondi $2) : AUCUN (Paramètres > 5. TVA)', '$1VAT code for lines without VAT (e.g. rounding $2): NONE (Settings > 5. VAT)'),
+@('^(\s*)btw-code voor regels zonder btw \(bv\. afronding (\S+)\): ', '$1code TVA pour les lignes sans TVA (p. ex. arrondi $2) : ', '$1VAT code for lines without VAT (e.g. rounding $2): '),
+@('^(\s*)(\d+) betalingscondities, (\d+) klanten \(enkel klanten: de rest is niet nodig\) ', '$1$2 conditions de paiement, $3 client(s) (clients uniquement : le reste n''est pas nécessaire) ', '$1$2 payment conditions, $3 customer(s) (customers only: the rest is not needed) '),
+@('^(\s*)(\d+) betalingscondities \(enkel klanten: de rest is niet nodig\) ', '$1$2 conditions de paiement (clients uniquement : le reste n''est pas nécessaire) ', '$1$2 payment conditions (customers only: the rest is not needed) '),
+@('^(\s*)(\d+) grootboekrekeningen, (\d+) dagboeken, (\d+) btw-codes, (\d+) kostenplaatsen, (\d+) betalingscondities, (\d+) perioden', '$1$2 comptes généraux, $3 journaux, $4 codes TVA, $5 centres de coûts, $6 conditions de paiement, $7 périodes', '$1$2 G/L accounts, $3 journals, $4 VAT codes, $5 cost centers, $6 payment conditions, $7 periods'),
+@('(?<=(périodes|periods)), (\d+) klanten ', ', $2 client(s) ', ', $2 customer(s) '),
+@('^(\s*)\(klanten vooraf ophalen lukte niet, ik zoek ze een voor een op: (.*)\)$', '$1(récupération préalable des clients impossible, recherche un par un : $2)', '$1(fetching customers in advance failed, looking them up one by one: $2)'),
+@('^(\s*)\(bestaande boekingen dagboek (\S+) vooraf ophalen lukte niet, per boeking: (.*)\)$', '$1(récupération préalable des écritures existantes du journal $2 impossible, contrôle par écriture : $3)', '$1(fetching existing entries of journal $2 in advance failed, checking per entry: $3)'),
+@('^(\s*)\(kostendragers vooraf ophalen lukte niet: (.*)\)$', '$1(récupération préalable des unités de coût impossible : $2)', '$1(fetching cost units in advance failed: $2)'),
+@('^(\s*)LET OP klant (.*): landcode ''(.*)'' uit het DMS is onbekend; het land in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : le code pays « $3 » du DMS est inconnu ; le pays dans Exact reste inchangé', '$1NOTE customer $2: country code ''$3'' from the DMS is unknown; the country in Exact stays unchanged'),
+@('^(\s*)LET OP klant (.*): geen land in het bestand; het land in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : pas de pays dans le fichier ; le pays dans Exact reste inchangé', '$1NOTE customer $2: no country in the file; the country in Exact stays unchanged'),
+@('^Kredietcontrole: EolKredietMap niet ingevuld, overgeslagen\.$', 'Contrôle de crédit : dossier de destination non rempli, ignoré.', 'Credit check: target folder not filled in, skipped.'),
+@('^\(foutmail al verstuurd in de laatste 4 uur: geen nieuwe\)$', '(e-mail d''erreur déjà envoyé au cours des 4 dernières heures : pas de nouveau)', '(error mail already sent in the last 4 hours: no new one)'),
+@('^(\s*)Verbonden met (\S+) als (\S+)$', '$1Connecté à $2 en tant que $3', '$1Connected to $2 as $3'),
+@('^(\s*)Verbinding met (\S+) gesloten$', '$1Connexion à $2 fermée', '$1Connection to $2 closed'),
+@('^(\s*)Verbinding sluiten: Windows-fout (\d+)$', '$1Fermeture de la connexion : erreur Windows $2', '$1Closing the connection: Windows error $2'),
+@('Verbonden met (\S+) als (\S+), maar (.*) is er niet \(leesrechten of verkeerde map\?\)\.', 'Connecté à $1 en tant que $2, mais $3 est introuvable (droits de lecture ou mauvais dossier ?).', 'Connected to $1 as $2, but $3 is not there (read rights or wrong folder?).'),
+@('^(\s*)kostendrager (.+?) bestond al in Exact \(niet gevonden bij het opzoeken\), wordt gebruikt$', '$1l''unité de coût $2 existait déjà dans Exact, elle est utilisée', '$1cost unit $2 already existed in Exact and is used'),
 @('^(\s*)LET OP klant (.*): betalingsvoorwaarde ''(.*)'' uit het DMS bestaat niet in administratie (\S+); de betalingsvoorwaarde in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : la condition de paiement « $3 » du DMS n''existe pas dans l''administration $4 ; la condition dans Exact reste inchangée', '$1NOTE customer $2: payment condition ''$3'' from the DMS does not exist in administration $4; the condition in Exact is unchanged'),
 @('^(\s*)LET OP klant (.*): btw-nummer ''(.*)'' uit het DMS is ongeldig; het btw-nummer in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : le numéro de TVA « $3 » du DMS est invalide ; le numéro dans Exact reste inchangé', '$1NOTE customer $2: VAT number ''$3'' from the DMS is invalid; the VAT number in Exact is unchanged'),
 @('^(\s*)LET OP klant (.*): btw-nummer ''(.*)'' geweigerd door Exact; het btw-nummer in Exact blijft ongewijzigd$', '$1ATTENTION client $2 : numéro de TVA « $3 » refusé par Exact ; le numéro dans Exact reste inchangé', '$1NOTE customer $2: VAT number ''$3'' refused by Exact; the VAT number in Exact is unchanged'),
@@ -640,8 +661,8 @@ $script:EolPatronen = @(
 @('betalingsconditie (\S+) bestaat niet in Exact', 'la condition de paiement $1 n''existe pas dans Exact', 'payment condition $1 does not exist in Exact'),
 @('betalingsvoorwaarde ''(.*?)'' bestaat niet in Exact \(administratie (\S+)\)', 'la condition de paiement « $1 » n''existe pas dans Exact (administration $2)', 'payment condition ''$1'' does not exist in Exact (administration $2)'),
 @('geen boekperiode in Exact voor (\S+)', 'pas de période comptable dans Exact pour le $1', 'no financial period in Exact for $1'),
-@('dagboek (\S+) rekent btw en lijn (\S+) heeft er geen; geen btw-code zonder btw gekend \(EolGeenBtwCode\)', 'le journal $1 calcule la TVA et la ligne $2 n''en a pas ; aucun code TVA « sans TVA » connu (EolGeenBtwCode)', 'journal $1 charges VAT and line $2 has none; no ''no VAT'' code known (EolGeenBtwCode)'),
-@('lijn (.*?) heeft geen btw; geen btw-code zonder btw gekend \(EolGeenBtwCode in klant\.psd1\)', 'la ligne $1 n''a pas de TVA ; aucun code TVA « sans TVA » connu (EolGeenBtwCode dans klant.psd1)', 'line $1 has no VAT; no ''no VAT'' code known (EolGeenBtwCode in klant.psd1)'),
+@('dagboek (\S+) rekent btw en lijn (\S+) heeft er geen; geen btw-code zonder btw gekend \(EolGeenBtwCode\)', 'le journal $1 calcule la TVA et la ligne $2 n''en a pas ; aucun code TVA « sans TVA » connu (Paramètres > 5. TVA)', 'journal $1 charges VAT and line $2 has none; no ''no VAT'' code known (Settings > 5. VAT)'),
+@('lijn (.*?) heeft geen btw; geen btw-code zonder btw gekend \(EolGeenBtwCode in klant\.psd1\)', 'la ligne $1 n''a pas de TVA ; aucun code TVA « sans TVA » connu (Paramètres > 5. TVA)', 'line $1 has no VAT; no ''no VAT'' code known (Settings > 5. VAT)'),
 @('kostendrager ''(.*?)'' aanmaken lukte niet: ', 'la création de l''unité de coût « $1 » a échoué : ', 'creating cost unit ''$1'' failed: '),
 @('boeking niet in evenwicht \(saldo (\S+)\)', 'écriture non équilibrée (solde $1)', 'entry does not balance (balance $1)'),
 @('klantregel (\S+) <> som omzet\+btw (\S+)', 'ligne client $1 <> somme chiffre d''affaires + TVA $2', 'customer line $1 <> sum of revenue + VAT $2'),
@@ -666,4 +687,18 @@ function Convert-EolTekst([string]$t) {
   $i = if ($script:Taal -eq 'fr') { 1 } else { 2 }
   foreach ($p in $script:EolPatronenRx) { if ($p[0].IsMatch($t)) { $t = $p[0].Replace($t, $p[$i]) } }
   $t
+}
+
+# Logbestand (altijd Nederlands op schijf) in de taal van het programma, om te tonen of mee te sturen.
+# Geeft het pad terug: bij Nederlands het origineel, anders een vertaalde kopie in %TEMP%\ITP-EOL-logs.
+function Get-EolLogVertaald([string]$pad) {
+  if (-not $pad -or -not (Test-Path -LiteralPath $pad) -or -not $script:Taal -or $script:Taal -eq 'nl') { return $pad }
+  $map = Join-Path $env:TEMP 'ITP-EOL-logs'; [void](New-Item -ItemType Directory -Force $map)
+  $doel = Join-Path $map ("{0}-{1}.log" -f [IO.Path]::GetFileNameWithoutExtension($pad), $script:Taal)
+  if ((Test-Path -LiteralPath $doel) -and (Get-Item -LiteralPath $doel).LastWriteTime -ge (Get-Item -LiteralPath $pad).LastWriteTime) { return $doel }   # al vertaald (vertalen duurt enkele seconden)
+  $fs = New-Object IO.FileStream $pad, 'Open', 'Read', 'ReadWrite'   # de log kan nog open staan (transcript)
+  try { $tekst = (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8), $true).ReadToEnd() } finally { $fs.Close() }
+  $regels = foreach ($r in ($tekst -split "`r?`n")) { if ($r -notmatch '^##(JSON|STAP)##') { Convert-EolTekst $r } }
+  [IO.File]::WriteAllLines($doel, [string[]]@($regels), (New-Object Text.UTF8Encoding $true))
+  $doel
 }
