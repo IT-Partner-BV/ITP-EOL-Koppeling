@@ -444,7 +444,15 @@ if ($AimJaren -or $Aim) {   # AIM-rapportering: enkel lezen in Exact, schrijft e
 
 # ============================================================== Bestanden lezen
 function Get-Waarde([string]$s) { if ([string]::IsNullOrWhiteSpace($s)) { return [decimal]0 }; [decimal]::Parse($s.Trim(), [Globalization.NumberStyles]::Number, $Inv) }
-function Get-Tekst($node, [string]$xpath) { $n = $node.SelectSingleNode($xpath); if ($n) { "$($n.InnerText)".Trim() } else { '' } }
+# GDS schrijft letters met accent als %XX (Windows-1252), bv. Biblioth%E8que, %DCBERHERRN: omzetten naar de echte letter.
+# Enkel %80-%FF, zodat een gewoon procentteken (bv. "100%") niet verandert.
+$script:Cp1252 = [Text.Encoding]::GetEncoding(1252)
+$script:GdsEscape = [regex]::new('%([89A-Fa-f][0-9A-Fa-f])', 'Compiled')
+function ConvertFrom-GdsEscape([string]$s) {
+  if (-not $s -or $s.IndexOf('%') -lt 0) { return $s }
+  $script:GdsEscape.Replace($s, [Text.RegularExpressions.MatchEvaluator] { param($m) $script:Cp1252.GetString([byte[]]@([Convert]::ToByte($m.Groups[1].Value, 16))) })
+}
+function Get-Tekst($node, [string]$xpath) { $n = $node.SelectSingleNode($xpath); if ($n) { ConvertFrom-GdsEscape "$($n.InnerText)".Trim() } else { '' } }
 function Get-Attr($node, [string]$xpath) { $n = $node.SelectSingleNode($xpath); if ($n) { "$($n.Value)".Trim() } else { '' } }
 # GDS-bestanden zeggen "encoding=utf-8", maar niet elk bestand is dat ook: een bestand in Windows-1250 (Pools,
 # Tsjechisch, ...) of Windows-1252 (Frans) zou dan helemaal geweigerd worden. Daarom: eerst strikt UTF-8; lukt dat niet,
