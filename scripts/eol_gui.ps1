@@ -1257,7 +1257,9 @@ function Send-ResultaatMail {
   $cfg = $script:Cfg
   $ond = "[$Klant] Exact Online: " + $(if ($r.Fouten.Count) { T '{0} fout(en) bij het doorsturen' $r.Fouten.Count } else { T 'doorsturen gelukt' })
   $log = if ($r.Res -and $r.Res.Log) { $r.Res.Log } else { $null }
-  Send-OutlookMail $cfg.GuiMailAan $cfg.GuiMailCc $ond (New-ResultaatHtml $r) @($log) ([bool]$cfg.GuiMailToon)
+  # klant krijgt de log in zijn taal; het Nederlandse origineel gaat mee voor IT Partner
+  $logs = @($(if ($log) { $vert = Get-EolLogVertaald $log; $vert; if ($vert -ne $log) { $log } }))
+  Send-OutlookMail $cfg.GuiMailAan $cfg.GuiMailCc $ond (New-ResultaatHtml $r) $logs ([bool]$cfg.GuiMailToon)
   Set-Voet $(if ($cfg.GuiMailToon) { T 'Mail klaargezet in Outlook naar {0}' $cfg.GuiMailAan } else { T 'Mail verstuurd naar {0}' $cfg.GuiMailAan })
 }
 
@@ -2077,7 +2079,7 @@ $script:UpdateTimer = New-Object Windows.Threading.DispatcherTimer; $script:Upda
 $script:UpdateTimer.Add_Tick({ if (-not $script:NieuweRelease) { try { Test-Update -Stil } catch {} } }); $script:UpdateTimer.Start()
 $C.btnProefBekijk.Add_Click({ Invoke-Veilig { Show-ProefBoekingen } })
 $C.btnNieuwBekijk.Add_Click({ Invoke-Veilig { Show-KlantenLijst } })
-$C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote $script:LaatsteResultaat.Res.Log) } })
+$C.btnLogOpen.Add_Click({ Invoke-Veilig { Start-Process notepad.exe -ArgumentList (Quote (Get-EolLogVertaald $script:LaatsteResultaat.Res.Log)) } })
 function Show-ShareInstelling {
   $C.tabs.SelectedIndex = 1
   # cursor in het eerste veld dat nog ingevuld moet worden
@@ -2157,7 +2159,7 @@ $C.btnTestmail.Add_Click({ Invoke-Veilig {
 $C.btnLogsVernieuw.Add_Click({ Update-Logs })
 $C.btnLogsMap.Add_Click({ Start-Process explorer.exe -ArgumentList (Quote (Join-Path $Root 'logs')) })
 $C.btnRegister.Add_Click({ Invoke-Veilig { $p = Join-Path $Root 'archief\eol_geboekt.csv'; if (Test-Path $p) { Start-Process $p } else { Show-Melding 'Nog niets geboekt.' } } })
-$C.lstLogs.Add_SelectionChanged({ $it = $C.lstLogs.SelectedItem; if ($it) { try { $C.txtLogInhoud.Text = Get-Content $it.Tag -Raw } catch { $C.txtLogInhoud.Text = $_.Exception.Message } } })
+$C.lstLogs.Add_SelectionChanged({ $it = $C.lstLogs.SelectedItem; if ($it) { try { $C.txtLogInhoud.Text = [IO.File]::ReadAllText((Get-EolLogVertaald $it.Tag), [Text.Encoding]::UTF8) } catch { $C.txtLogInhoud.Text = $_.Exception.Message } } })   # in de taal van het programma; het bestand zelf blijft Nederlands
 $C.tabs.Add_SelectionChanged({ if ($_.OriginalSource -eq $C.tabs -and $C.tabs.SelectedIndex -eq 2) { Update-Logs } })
 $W.Add_Closing({
   if ($script:Proc -and -not $script:UpdateBezig) {
@@ -2216,6 +2218,8 @@ if ($Schermafdruk) {   # testmodus: venster buiten beeld, optioneel lijst ophale
   }
   if ($env:EOL_GUI_TEST -eq 'stippen') { $C.tabs.SelectedIndex = 1 }   # instellingen: bewaard wachtwoord/secret = 5 bolletjes
   if ($env:EOL_GUI_TEST -eq 'oog') { $C.tabs.SelectedIndex = 1; Set-SharePwZicht $true }   # instellingen met het share-wachtwoord zichtbaar
+  if ($env:EOL_GUI_TEST -eq 'logboek') {   # tabblad Logboek met de nieuwste log, vertaald in de taal van het programma
+    $C.tabs.SelectedItem = @($C.tabs.Items | Where-Object { $_.Header -eq (T 'Logboek') })[0]; Update-Logs; $C.lstLogs.SelectedIndex = 0; Wait-Gui }
   if ($env:EOL_GUI_TEST -eq 'hulp') { Show-Handleiding 'exact-app' }   # handleiding als <schermafdruk>-hulp.png
   if ($env:EOL_GUI_TEST -eq 'klik') {   # echte klik in het dialoogvenster: Ja -> True, Nee -> False, Esc -> False
     $uit = foreach ($k in 'Ja', 'Nee', 'Esc') { $script:DlgKlik = $k; "$k=$(Show-Dialoog -Kop 'Test' -Tekst 'klik' -Ja 'Ja' -Nee 'Nee')" }
