@@ -617,7 +617,7 @@ function Get-Opzoek([switch]$Volledig, [string[]]$Klantcodes = @()) {
   $gb = if ($cfg.EolGeenBtwCode -is [hashtable]) { $cfg.EolGeenBtwCode[$Dealer] } else { $cfg.EolGeenBtwCode }
   if ($gb) {
     $script:GeenBtw = $script:BtwCodes["$gb".Trim()]; $script:GeenBtwOms = $oms["$gb".Trim()]
-    if (-not $script:GeenBtw) { Write-Host "  LET OP: EolGeenBtwCode '$gb' bestaat niet of is geblokkeerd in administratie $Divisie -> afrondingen tot 0,01 gaan naar de btw van de grootste regel, andere regels zonder btw geven een fout" -ForegroundColor Yellow }
+    if (-not $script:GeenBtw) { Write-Host "  LET OP: EolGeenBtwCode '$gb' bestaat niet of is geblokkeerd in administratie $Divisie -> afrondingen tot 0,03 gaan naar de btw van de grootste regel, andere regels zonder btw geven een fout" -ForegroundColor Yellow }
   }
   Write-Host "  btw-code voor regels zonder btw (bv. afronding 756000): $(if ($script:GeenBtw) { "'$($script:GeenBtw.Trim())' $($script:GeenBtwOms)" } else { 'GEEN (zet EolGeenBtwCode in klant.psd1; zie -BtwLijst)' })"
   $script:Kostenplaatsen = @{}; foreach ($c in Get-EolAlles 'hrm/Costcenters?$select=Code') { $script:Kostenplaatsen["$($c.Code)".Trim()] = "$($c.Code)" }
@@ -841,9 +841,9 @@ function Get-VerkoopBody($t) {
   if (-not $klantId) { throw "klant $($kop.Klant) bestaat niet in Exact (nog niet aangemaakt via een ACC-bestand?)" }
   $lijnen = New-Object Collections.Generic.List[object]; $cent = [decimal]0; $centLijnen = @()
   foreach ($r in @($t.Regels | Where-Object { -not $_.Klant })) {
-    # Afrondingsregel (max. 1 cent, zonder btw) en geen btw-code zonder btw in deze administratie: de cent gaat naar de btw
+    # Afrondingsregel (max. 3 cent, zonder btw) en geen btw-code zonder btw in deze administratie: de cent gaat naar de btw
     # van de grootste regel (zie onder), zodat het totaal en de btw gelijk zijn aan die op de factuur.
-    if (-not $r.HeeftBtw -and -not $script:GeenBtw -and [math]::Abs([decimal]$r.Bedrag) -le 0.01) { $cent += [decimal]$r.Bedrag; $centLijnen += "$($r.Lijn) ($($r.GL))"; continue }
+    if (-not $r.HeeftBtw -and -not $script:GeenBtw -and [math]::Abs([decimal]$r.Bedrag) -le 0.03) { $cent += [decimal]$r.Bedrag; $centLijnen += "$($r.Lijn) ($($r.GL))"; continue }
     if (-not $script:GL.ContainsKey($r.GL)) { throw "grootboekrekening $($r.GL) bestaat niet in Exact" }
     if ($r.HeeftBtw) { if (-not $script:BtwCodes.ContainsKey($r.Btw)) { throw "btw-code '$($r.Btw)' bestaat niet in Exact" }; $btw = $script:BtwCodes[$r.Btw] }
     else { if (-not $script:GeenBtw) { throw "lijn $($r.Lijn) ($($r.GL)) heeft geen btw; geen btw-code zonder btw gekend (EolGeenBtwCode in klant.psd1)" }; $btw = $script:GeenBtw }
