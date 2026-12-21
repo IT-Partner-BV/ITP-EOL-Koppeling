@@ -2062,7 +2062,7 @@ function Test-Update([switch]$Handmatig, [switch]$Stil) {
       if ($rel.Versie -gt (ConvertTo-Versie $script:Versie)) {
         Show-NieuweVersie $rel
         if ($Handmatig) { Set-Voet (T 'Klaar.') }
-        if (-not $script:UpdateStil -and -not $script:Proc) { Invoke-UpdateVraag $rel }
+        if (-not $script:UpdateStil) { Request-UpdateVraag $rel }
       }
       elseif ($Handmatig) { Set-Voet (T 'Klaar.'); Show-Dialoog -Titel 'Updates' -Kop 'Je gebruikt de nieuwste versie' -Tekst (T 'Versie {0} is de meest recente versie.' $script:Versie) | Out-Null }
     } catch {
@@ -2072,7 +2072,23 @@ function Test-Update([switch]$Handmatig, [switch]$Stil) {
   })
   $t.Start()
 }
+# Vraag om bij te werken pas stellen als er niets loopt (bij het opstarten loopt het ophalen van de share-lijst
+# meestal nog als GitHub antwoordt) en er geen ander venster open is; anders wachten in plaats van overslaan.
+function Request-UpdateVraag($rel) {
+  $script:UpdateVraagWacht = $rel
+  if (-not $script:UpdateVraagTimer) {
+    $script:UpdateVraagTimer = New-Object Windows.Threading.DispatcherTimer; $script:UpdateVraagTimer.Interval = [TimeSpan]::FromSeconds(1)
+    $script:UpdateVraagTimer.Add_Tick({
+      if (-not $script:UpdateVraagWacht) { $this.Stop(); return }
+      if ($script:Proc -or $script:UpdateTaak -or $W.OwnedWindows.Count -or -not $W.IsLoaded) { return }
+      $this.Stop(); $r = $script:UpdateVraagWacht; $script:UpdateVraagWacht = $null
+      try { Invoke-UpdateVraag $r } catch {}
+    })
+  }
+  $script:UpdateVraagTimer.Start()
+}
 function Invoke-UpdateVraag($rel) {
+  $script:UpdateVraagWacht = $null   # via de knop gevraagd: uitgestelde vraag vervalt
   # Release-notities mogen per taal een blok hebben ("## nl", "## fr", "## en"): dan enkel het blok van deze taal tonen
   $tekst = "$($rel.Notities)"
   $patroon = '(?ms)^##\s*{0}\s*$(.*?)(?=^##\s*\w\w\s*$|\z)'
