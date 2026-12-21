@@ -12,8 +12,9 @@ Elke dealer (dealernummer in de bestandsnaam) boekt in zijn eigen Exact-administ
 ## Handleidingen
 
 - **[Exact Online: app registreren voor de koppeling](scripts/hulp/exact-app.md)** (eenmalig per klant): [Nederlands](scripts/hulp/exact-app.md) · [Français](scripts/hulp/exact-app.fr.md) · [English](scripts/hulp/exact-app.en.md)
+- **[Exact Online: (opnieuw) aanmelden](scripts/hulp/exact-aanmelden.md)** (ook als de koppeling "niet meer geldig" is): [Nederlands](scripts/hulp/exact-aanmelden.md) · [Français](scripts/hulp/exact-aanmelden.fr.md) · [English](scripts/hulp/exact-aanmelden.en.md)
 
-Dezelfde handleiding opent in het programma via **Instellingen > 2. Exact Online-app > ?** (in de taal van het programma).
+De handleidingen openen ook in het programma via de knop **?** bij **Instellingen > 2. Exact Online-app** en **3. Aanmelden bij Exact** (in de taal van het programma).
 
 ## Inhoud
 

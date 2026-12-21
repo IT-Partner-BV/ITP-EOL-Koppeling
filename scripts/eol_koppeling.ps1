@@ -131,6 +131,7 @@ function Get-FoutUitleg([string]$m) {
     @('Postcode|postcode','De postcode van de klant wordt geweigerd door Exact. Corrigeer de postcode in het DMS.'),
     @('Daglimiet', 'Exact laat maar een beperkt aantal aanroepen per dag toe. De rest wordt automatisch morgen verwerkt.'),
     @('^(?![\s\S]*niet meer geldig)[\s\S]*(token|aanmelding|invalid_grant|HTTP 401)', 'De koppeling met Exact is verlopen of ingetrokken. Open het programma > Instellingen > 3. Aanmelden bij Exact en meld opnieuw aan.'),
+    @('niet meer geldig', 'Meld opnieuw aan via Instellingen > 3. Aanmelden bij Exact (knop ? daar voor de stappen). Gebruik deze Exact-gebruiker daarna enkel op deze pc.'),
     @('nog niet ingesteld', 'Vul de ontbrekende gegevens in via het tabblad Instellingen; die gegevens krijg je van IT Partner.'),
     @('^(?![\s\S]*nog niet ingesteld)[\s\S]*(share|GDS-map niet bereikbaar|1326|1219|netwerk)','De GDS-share is niet bereikbaar of het wachtwoord klopt niet meer. Kijk de share-instellingen na.'),
     @('HTTP 403', 'De Exact-gebruiker heeft geen rechten op deze administratie. Kijk de rechten in Exact na.'),

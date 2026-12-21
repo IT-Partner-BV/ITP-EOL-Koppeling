@@ -495,7 +495,13 @@ $HoofdXaml = @'
         </Border>
         <Border Style="{StaticResource Kaart}">
          <StackPanel>
-          <TextBlock Style="{StaticResource KaartTitel}" Text="3. Aanmelden bij Exact"/>
+          <DockPanel>
+           <Button x:Name="btnHulpAanmelden" DockPanel.Dock="Right" Cursor="Hand" Width="26" Height="26" VerticalAlignment="Top" ToolTip="Hoe meld ik (opnieuw) aan bij Exact?">
+            <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="b" Background="#EEF0F7" BorderBrush="#C9CFE3" BorderThickness="1" CornerRadius="13"><TextBlock Text="?" FontWeight="Bold" FontSize="14" Foreground="#1F2D6C" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+             <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#DCB53F"/><Setter TargetName="b" Property="BorderBrush" Value="#DCB53F"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+           </Button>
+           <TextBlock Style="{StaticResource KaartTitel}" Text="3. Aanmelden bij Exact"/>
+          </DockPanel>
           <TextBlock Style="{StaticResource Uitleg}" Text="Eenmalig (en opnieuw als de koppeling 30 dagen niet gebruikt werd). Meld aan met een Exact-gebruiker die toegang heeft tot alle administraties hieronder."/>
           <Border Background="#EEF0F7" CornerRadius="4" Padding="12,9" Margin="0,0,0,10"><TextBlock x:Name="lblExactStatus" TextWrapping="Wrap" Foreground="#1B2137"/></Border>
           <StackPanel Orientation="Horizontal"><Button x:Name="btnAanmelden" Style="{StaticResource Knop}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Ico}" Text="&#xE8A7;"/><TextBlock Text="a. Aanmeldpagina van Exact openen"/></StackPanel></Button></StackPanel>
@@ -1204,6 +1210,19 @@ function Show-Resultaat($res, $code, $err) {
     try { Send-ResultaatMail } catch { Show-Melding (T 'Mail niet verstuurd: {0}' $_.Exception.Message) 'Mail' 'Warning' }
   }
   if (-not $proef) { Get-Bestanden }   # verwerkte bestanden verdwijnen uit de lijst
+  # koppeling ingetrokken/verlopen: niet laten doorsturen naar IT Partner, meteen naar opnieuw aanmelden
+  if ($res -and @($res.Fouten | Where-Object { "$($_.Melding)" -match 'niet meer geldig' }).Count) { Show-KoppelingWeg }
+}
+function Show-Aanmelden { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+function Show-KoppelingWeg {
+  $txt = @(
+    (T 'Exact heeft de koppeling ingetrokken of ze is verlopen. Wat niet geboekt is, blijft op de share staan.'), '',
+    (T "1. Klik op 'Naar aanmelden (3)'."),
+    (T "2. Klik op 'a. Aanmeldpagina van Exact openen' en meld aan met de Exact-gebruiker van de koppeling."),
+    (T "3. Plak de adresregel uit de browser en klik op 'c. Koppelen'."),
+    (T '4. Verwerk de bestanden opnieuw.'), '',
+    (T 'Exact laat per Exact-gebruiker maar één koppeling toe: meldt iemand met dezelfde Exact-gebruiker aan op een andere pc, dan valt ze hier weg. Gebruik ze dus enkel op deze pc.')) -join "`n"
+  if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'De koppeling met Exact is niet meer geldig.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { Show-Aanmelden }
 }
 
 # ================================================================= mail via Outlook
@@ -2139,6 +2158,7 @@ $C.btnBewaar.Add_Click({ Invoke-Veilig {
   if ($script:Rijen.Count -and -not $script:Proc) { Get-Bestanden }
 } })
 $C.btnHulpAppVraag.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-app' } })
+$C.btnHulpAanmelden.Add_Click({ Invoke-Veilig { Show-Handleiding 'exact-aanmelden' } })
 # Share-wachtwoord tonen/verbergen (oogje). Getoond = het net getypte wachtwoord, anders het bewaarde (DPAPI: enkel leesbaar
 # voor deze Windows-gebruiker, die het ook zo al kan ontsleutelen). Getypt in het zichtbare veld gaat naar pwdShare;
 # gelijk aan het bewaarde = pwdShare leeg laten (= niet wijzigen).
@@ -2182,7 +2202,7 @@ $C.btnAdmins.Add_Click({ Invoke-Veilig {
     if ($f) {
       Update-Status
       $txt = "$(Convert-EolTekst $f.Fout)" + $(if ($f.Uitleg -and $f.Fout -notmatch 'niet meer geldig') { "`n`n$(T 'Wat te doen:') $($f.Uitleg)" })
-      if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { $C.tabs.SelectedIndex = 1; [void]$W.Dispatcher.BeginInvoke([action] { $C.btnAanmelden.BringIntoView() }, [Windows.Threading.DispatcherPriority]::ContextIdle) }
+      if (Show-Dialoog -Titel 'Exact' -Soort Warning -Kop 'Administraties ophalen mislukt.' -Tekst $txt -Ja 'Naar aanmelden (3)' -Nee 'Sluiten') { Show-Aanmelden }
       return
     }
     $j = $json | Where-Object { $_.PSObject.Properties['Administraties'] } | Select-Object -Last 1
